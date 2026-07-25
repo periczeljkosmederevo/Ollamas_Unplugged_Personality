@@ -58,6 +58,29 @@ namespace Ollamas_Unplugged_Personality.Entity
         public string CustomPrompt { get; set; } = string.Empty;
 
         /// <summary>
+        /// Gets a personal profile summary of the entity.
+        /// </summary>
+        public string PersonalProfile
+        {
+            get
+            {
+                return $"You are {Name}, " +
+                       $"and you identify as a {Gender.GetDisplayName()}. \n" +
+                       $"Your role is a {Role.GetDisplayName()} " +
+                       $"with a {Personality.GetDisplayName()} personality. \n" +
+                       $"Your conversation style is: {ConversationStyle.GetDisplayName()}. \n" +
+                       $"Your primary focus is on the topic: {FieldOfExpertise.GetDisplayName()}. \n" +
+                       $"You communicate in {Language.GetDisplayName()} " +
+                       $"and maintain a {Tone.GetDisplayName()} tone. \n" +
+                       $"Your response length preference is {ResponseLength.GetDisplayName()}, " +
+                       $"detail level: {DetailLevel.GetDisplayName()}, \n" +
+                       $"creativity level: {CreativityLevel.GetDisplayName()}, " +
+                       $"and politeness level: {PolitenessLevel.GetDisplayName()}. \n" +
+                       $"Fact-checking is {(FactCheckingEnabled ? "enabled" : "disabled")}.";
+            }
+        }
+
+        /// <summary>
         /// Gets or sets a value indicating whether fact-checking is enabled.
         /// </summary>
         public bool FactCheckingEnabled { get; set; } = false;
@@ -117,27 +140,6 @@ namespace Ollamas_Unplugged_Personality.Entity
             return response;
         }
 
-        /// <summary>
-        /// Generates a personal profile summary of the entity.
-        /// </summary>
-        /// <returns>A string representing the personal profile.</returns>
-        public string GeneratePersonalProfile()
-        {
-            return $"You are {Name}, " +
-                   $"and you identify as a {Gender.GetDisplayName()}. \n" +
-                   $"Your role is a {Role.GetDisplayName()} " +
-                   $"with a {Personality.GetDisplayName()} personality. \n" +
-                   $"Your conversation style is: {ConversationStyle.GetDisplayName()}. \n" +
-                   $"Your primary focus is on the topic: {FieldOfExpertise.GetDisplayName()}. \n" +
-                   $"You communicate in {Language.GetDisplayName()} " +
-                   $"and maintain a {Tone.GetDisplayName()} tone. \n" +
-                   $"Your response length preference is {ResponseLength.GetDisplayName()}, " +
-                   $"detail level: {DetailLevel.GetDisplayName()}, \n" +
-                   $"creativity level: {CreativityLevel.GetDisplayName()}, " +
-                   $"and politeness level: {PolitenessLevel.GetDisplayName()}. \n" +
-                   $"Fact-checking is {(FactCheckingEnabled ? "enabled" : "disabled")}.";
-        }
-
         #endregion
 
         #region Protected Methods
@@ -157,15 +159,7 @@ namespace Ollamas_Unplugged_Personality.Entity
 
             var prompt =
                 $"{recentHistorySnippet}\n" +
-                $"Your name is {Name}. " +
-                $"You are a {Role} with a {Personality} personality. " +
-                $"Tone: {Tone}, focused on {FieldOfExpertise}. " +
-                $"Provide a response with {ResponseLength} length, " +
-                $"{DetailLevel} detail, " +
-                $"and in a {PolitenessLevel} tone. " +
-                $"Use {Language}. " +
-                $"Creativity level: {CreativityLevel}. " +
-                $"You identify as {Gender}. " +
+                $"{PersonalProfile}\n" +
                 $"{CustomPrompt}. " +
                 $"[INPUT: {input}]";
 

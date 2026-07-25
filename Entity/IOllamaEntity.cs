@@ -78,12 +78,6 @@ namespace Ollamas_Unplugged_Personality.Entity
         Task<string> GenerateResponse(string input,
                                       CancellationToken cancellationToken = default);
 
-        /// <summary>
-        /// Generates a personal profile summary of the entity.
-        /// </summary>
-        /// <returns>A string representing the personal profile.</returns>
-        string GeneratePersonalProfile();
-
         #endregion
     }
 }

@@ -35,9 +35,8 @@ namespace Ollamas_Unplugged_Personality.Model
             if (_initialPrompt)
             {
                 CustomPrompt = "Please introduce yourself.";
-                string introduction = GeneratePersonalProfile();
                 _initialPrompt = false;
-                return $"{introduction} {CustomPrompt} {input}.";
+                return $"{PersonalProfile}\n{CustomPrompt} {input}.";
             }
             else
             {
