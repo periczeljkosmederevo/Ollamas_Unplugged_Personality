@@ -1,4 +1,5 @@
-﻿using Ollamas_Unplugged_Personality.Api;
+﻿using System.Text;
+using Ollamas_Unplugged_Personality.Api;
 using Ollamas_Unplugged_Personality.Enums;
 using Ollamas_Unplugged_Personality.Extensions;
 using Ollamas_Unplugged_Personality.Model;
@@ -18,6 +19,17 @@ namespace Ollamas_Unplugged_Personality.Entity
         protected readonly IApiCommunicationHandler _apiHandler;
         private const int ContextWindowSize = 5;
 
+        private static readonly string[] PositivityKeywords =
+            ["great", "amazing", "enjoy", "happy", "exciting"];
+
+        private static readonly string[] NegativityKeywords =
+            ["boring", "dull", "stale", "disappointing", "bad"];
+
+        private static readonly string[] NeutralKeywords =
+            ["okay", "fine", "average", "so-so"];
+
+        private static readonly char[] SentenceDelimiters = ['.', '!', '?'];
+
         #endregion
 
         #region Constructors
@@ -30,7 +42,7 @@ namespace Ollamas_Unplugged_Personality.Entity
         /// <param name="apiHandler">The API communication handler.</param>
         protected OllamaEntity(IApiCommunicationHandler apiHandler)
         {
-            _apiHandler = apiHandler;
+            _apiHandler = apiHandler ?? throw new ArgumentNullException(nameof(apiHandler));
         }
 
         #endregion
@@ -64,19 +76,16 @@ namespace Ollamas_Unplugged_Personality.Entity
         {
             get
             {
-                return $"You are {Name}, " +
-                       $"and you identify as a {Gender.GetDisplayName()}. \n" +
-                       $"Your role is a {Role.GetDisplayName()} " +
-                       $"with a {Personality.GetDisplayName()} personality. \n" +
-                       $"Your conversation style is: {ConversationStyle.GetDisplayName()}. \n" +
-                       $"Your primary focus is on the topic: {FieldOfExpertise.GetDisplayName()}. \n" +
-                       $"You communicate in {Language.GetDisplayName()} " +
-                       $"and maintain a {Tone.GetDisplayName()} tone. \n" +
-                       $"Your response length preference is {ResponseLength.GetDisplayName()}, " +
-                       $"detail level: {DetailLevel.GetDisplayName()}, \n" +
-                       $"creativity level: {CreativityLevel.GetDisplayName()}, " +
-                       $"and politeness level: {PolitenessLevel.GetDisplayName()}. \n" +
-                       $"Fact-checking is {(FactCheckingEnabled ? "enabled" : "disabled")}.";
+                var sb = new StringBuilder(512);
+                sb.AppendLine($"You are {Name}, and you identify as a {Gender.GetDisplayName()}.");
+                sb.AppendLine($"Your role is a {Role.GetDisplayName()} with a {Personality.GetDisplayName()} personality.");
+                sb.AppendLine($"Your conversation style is: {ConversationStyle.GetDisplayName()}.");
+                sb.AppendLine($"Your primary focus is on the topic: {FieldOfExpertise.GetDisplayName()}.");
+                sb.AppendLine($"You communicate in {Language.GetDisplayName()} and maintain a {Tone.GetDisplayName()} tone.");
+                sb.AppendLine($"Your response length preference is {ResponseLength.GetDisplayName()}, detail level: {DetailLevel.GetDisplayName()},");
+                sb.AppendLine($"creativity level: {CreativityLevel.GetDisplayName()}, and politeness level: {PolitenessLevel.GetDisplayName()}.");
+                sb.Append($"Fact-checking is {(FactCheckingEnabled ? "enabled" : "disabled")}.");
+                return sb.ToString();
             }
         }
 
@@ -118,24 +127,39 @@ namespace Ollamas_Unplugged_Personality.Entity
                                                            CancellationToken cancellation = default)
         {
             if (string.IsNullOrWhiteSpace(input))
+            {
                 return string.Empty;
+            }
+
+            cancellation.ThrowIfCancellationRequested();
 
             // Build prompt with context
             string prompt = BuildPrompt(input);
-            string response = await _apiHandler.SendRequestAsync(prompt, Model);
+
+            string rawResponse = await _apiHandler
+                .SendRequestAsync(prompt, Model)
+                .ConfigureAwait(false);
+
+            cancellation.ThrowIfCancellationRequested();
+
+            // Strip any residual thinking/reasoning tags so only the final answer remains
+            string response = ApiCommunicationHandler.StripThinkingTags(rawResponse);
             LastResponse = response;
 
-            // Store interaction in history
-            ConversationHistory.Add(new ConversationEntry
+            // Do not pollute conversation history or sentiment analysis with error/empty messages
+            if (!IsErrorOrEmptyResponse(response))
             {
-                Input = input,
-                Response = response,
-                Timestamp = DateTime.UtcNow
-            });
+                ConversationHistory.Add(new ConversationEntry
+                {
+                    Input = input,
+                    Response = response,
+                    Timestamp = DateTime.UtcNow
+                });
 
-            // Trigger state evolution based on context
-            EvolveBasedOnContext();
-            SummarizeContextIfNecessary();
+                // Trigger state evolution based on context
+                EvolveBasedOnContext();
+                SummarizeContextIfNecessary();
+            }
 
             return response;
         }
@@ -151,29 +175,43 @@ namespace Ollamas_Unplugged_Personality.Entity
         /// <returns>The generated prompt string.</returns>
         protected virtual string BuildPrompt(string input)
         {
-            // Incorporate recent context
-            var recentHistorySnippet = string.Join("\n", GetRecentContext()
-                .Select(e => $"[INPUT: {e.Input}]\n[RESPONSE: {e.Response}]"));
-
             CustomPrompt = "Give response without introducing yourself";
 
-            var prompt =
-                $"{recentHistorySnippet}\n" +
-                $"{PersonalProfile}\n" +
-                $"{CustomPrompt}. " +
-                $"[INPUT: {input}]";
+            var promptBuilder = new StringBuilder(1024);
+
+            foreach (var entry in GetRecentContext())
+            {
+                promptBuilder.AppendLine($"[INPUT: {entry.Input}]");
+                promptBuilder.AppendLine($"[RESPONSE: {entry.Response}]");
+            }
+
+            promptBuilder.AppendLine(PersonalProfile);
+            promptBuilder.Append($"{CustomPrompt}. [INPUT: {input}]");
 
             if (FactCheckingEnabled)
             {
-                prompt += " Ensure factual accuracy.";
+                promptBuilder.Append(" Ensure factual accuracy.");
             }
 
-            return prompt;
+            return promptBuilder.ToString();
         }
 
         #endregion
 
         #region Private Methods
+
+        private static bool IsErrorOrEmptyResponse(string response)
+        {
+            if (string.IsNullOrWhiteSpace(response))
+            {
+                return true;
+            }
+
+            return response.Equals("No response.", StringComparison.OrdinalIgnoreCase)
+                || response.StartsWith("Error communicating with the model", StringComparison.OrdinalIgnoreCase)
+                || response.StartsWith("Error parsing response:", StringComparison.OrdinalIgnoreCase)
+                || response.StartsWith("Ollama error:", StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>
         /// Retrieves the recent conversation context for building prompts.
@@ -191,17 +229,13 @@ namespace Ollamas_Unplugged_Personality.Entity
         /// </summary>
         private void EvolveBasedOnContext()
         {
-            // Adjust tone based on sentiment in conversation history
             AdjustToneBasedOnSentiment();
 
-            // Only adjust response length if not explicitly set to Long via the UI
             if (ResponseLength == ResponseLength.Normal)
             {
-                // Adjust response length based on the number of sentences in responses
                 AdjustResponseLengthBasedOnSentenceCount();
             }
 
-            // Increase creativity level if the conversation history is very long
             if (ConversationHistory.Count > 20)
             {
                 CreativityLevel = CreativityLevel.High;
@@ -214,32 +248,17 @@ namespace Ollamas_Unplugged_Personality.Entity
         /// </summary>
         private void AdjustToneBasedOnSentiment()
         {
-            var positivityKeywords = 
-                new[] { "great", "amazing", "enjoy", "happy", "exciting" };
-
-            var negativityKeywords = 
-                new[] { "boring", "dull", "stale", "disappointing", "bad" };
-
-            var neutralKeywords = 
-                new[] { "okay", "fine", "average", "so-so" };
-
             int positivityScore = ConversationHistory.Count(entry =>
-                positivityKeywords.Any(keyword =>
-                    entry.Response.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                )
-            );
+                PositivityKeywords.Any(keyword =>
+                    entry.Response.Contains(keyword, StringComparison.OrdinalIgnoreCase)));
 
             int negativityScore = ConversationHistory.Count(entry =>
-                negativityKeywords.Any(keyword =>
-                    entry.Response.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                )
-            );
+                NegativityKeywords.Any(keyword =>
+                    entry.Response.Contains(keyword, StringComparison.OrdinalIgnoreCase)));
 
             int neutralScore = ConversationHistory.Count(entry =>
-                neutralKeywords.Any(keyword =>
-                    entry.Response.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                )
-            );
+                NeutralKeywords.Any(keyword =>
+                    entry.Response.Contains(keyword, StringComparison.OrdinalIgnoreCase)));
 
             if (positivityScore > negativityScore && positivityScore > neutralScore)
             {
@@ -261,17 +280,13 @@ namespace Ollamas_Unplugged_Personality.Entity
         /// </summary>
         private void AdjustResponseLengthBasedOnSentenceCount()
         {
-            // Max number of sentences per response
-            int sentenceCountThreshold = 10;
-
-            // Threshold for the number of responses that exceed sentence limit
-            int longResponseCountThreshold = 3; 
+            const int sentenceCountThreshold = 10;
+            const int longResponseCountThreshold = 3;
 
             int longResponseCount = ConversationHistory.Count(entry =>
             {
-                char[] sentenceDelimiters = ['.', '!', '?'];
                 int sentenceCount = entry.Response
-                    .Split(sentenceDelimiters, StringSplitOptions.RemoveEmptyEntries)
+                    .Split(SentenceDelimiters, StringSplitOptions.RemoveEmptyEntries)
                     .Length;
 
                 return sentenceCount > sentenceCountThreshold;

@@ -1,17 +1,35 @@
 ﻿using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Ollamas_Unplugged_Personality.Api
 {
     /// <summary>
-    /// Handles communication with an external API 
-    /// for sending requests and processing responses.
+    /// Handles communication with the Ollama API 
+    /// for sending requests and processing responses from both legacy and modern reasoning models.
     /// </summary>
-    public class ApiCommunicationHandler : IApiCommunicationHandler
+    public partial class ApiCommunicationHandler : IApiCommunicationHandler
     {
         private readonly string _baseUrl;
-        private static readonly HttpClient _httpClient = new();
+        private static readonly HttpClient _httpClient = CreateHttpClient();
+
+        private static HttpClient CreateHttpClient()
+        {
+            var client = new HttpClient
+            {
+                Timeout = TimeSpan.FromMinutes(10)
+            };
+            client.DefaultRequestHeaders.Accept.Add(
+                new MediaTypeWithQualityHeaderValue("application/json"));
+            return client;
+        }
+
+        [GeneratedRegex(@"<(think|thought)>[\s\S]*?</\1>\s*", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+        private static partial Regex ThinkBlockRegex();
+
+        [GeneratedRegex(@"<(think|thought)>[\s\S]*$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+        private static partial Regex UnclosedThinkBlockRegex();
 
         /// <summary>
         /// Initializes a new instance 
@@ -33,96 +51,175 @@ namespace Ollamas_Unplugged_Personality.Api
         /// with the response string as the result.</returns>
         public async Task<string> SendRequestAsync(string prompt, string model)
         {
-            // Set request headers to accept JSON responses
-            _httpClient.DefaultRequestHeaders.Accept
-                .Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            // Explicit stream = false ensures a single complete JSON response,
+            // while ExtractResponse still safely handles NDJSON lines if returned.
+            var message = new
+            {
+                model,
+                prompt,
+                stream = false
+            };
 
-            // Create the message payload
-            var message = new { model, prompt };
             string jsonMessage = JsonSerializer.Serialize(message);
 
-            // Create HTTP content for the request
-            StringContent content = new StringContent(jsonMessage,
-                                                      Encoding.UTF8,
-                                                      "application/json");
+            using var content = new StringContent(
+                jsonMessage,
+                Encoding.UTF8,
+                "application/json");
 
             try
             {
-                // Send the POST request to the API endpoint
-                HttpResponseMessage response =
-                    await _httpClient.PostAsync(_baseUrl, content);
+                using HttpResponseMessage response = await _httpClient
+                    .PostAsync(_baseUrl, content)
+                    .ConfigureAwait(false);
 
-                // Ensure the request was successful
-                response.EnsureSuccessStatusCode();
+                string responseContent = await response.Content
+                    .ReadAsStringAsync()
+                    .ConfigureAwait(false);
 
-                // Read and process the response content
-                string responseContent =
-                    await response.Content.ReadAsStringAsync();
+                if (!response.IsSuccessStatusCode)
+                {
+                    string apiError = TryExtractError(responseContent);
+                    return string.IsNullOrWhiteSpace(apiError)
+                        ? $"Error communicating with the model (HTTP {(int)response.StatusCode}): {response.ReasonPhrase}"
+                        : $"Error communicating with the model: {apiError}";
+                }
 
                 return ExtractResponse(responseContent);
             }
+            catch (TaskCanceledException)
+            {
+                return "Error communicating with the model: Request timed out while waiting for the model to respond.";
+            }
             catch (HttpRequestException ex)
             {
-                // Handle communication errors
                 return $"Error communicating with the model: {ex.Message}";
             }
         }
 
         /// <summary>
-        /// Extracts the response content from a JSON response string.
-        /// Handles cases with multiple JSON objects separated by line breaks.
+        /// Extracts only the final response content from an Ollama JSON response string,
+        /// supporting both /api/generate and /api/chat formats and stripping thinking/reasoning output.
         /// </summary>
         /// <param name="jsonResponse">The JSON response string.</param>
-        /// <returns>The extracted response text or an error message if parsing fails.</returns>
-        private string ExtractResponse(string jsonResponse)
+        /// <returns>The extracted final response text or an error message if parsing fails.</returns>
+        private static string ExtractResponse(string jsonResponse)
         {
+            if (string.IsNullOrWhiteSpace(jsonResponse))
+            {
+                return "No response.";
+            }
+
             try
             {
-                // Split the response into individual lines to handle multiple JSON objects
-                var jsonLines =
-                    jsonResponse.Split(
-                        ['\n', '\r'],
-                        StringSplitOptions.RemoveEmptyEntries);
+                var jsonLines = jsonResponse.Split(
+                    ['\n', '\r'],
+                    StringSplitOptions.RemoveEmptyEntries);
 
                 var fullResponse = new StringBuilder();
 
-                // Process each line of the JSON response
                 foreach (var jsonLine in jsonLines)
                 {
+                    string trimmedLine = jsonLine.Trim();
+                    if (!trimmedLine.StartsWith('{'))
+                    {
+                        continue;
+                    }
+
                     try
                     {
-                        using (JsonDocument doc = JsonDocument.Parse(jsonLine))
+                        using JsonDocument doc = JsonDocument.Parse(trimmedLine);
+                        JsonElement root = doc.RootElement;
+
+                        // 1. Check if Ollama returned an explicit error object
+                        if (root.TryGetProperty("error", out var errorElement) &&
+                            errorElement.ValueKind == JsonValueKind.String)
                         {
-                            // Extract the "response" property if available
-                            if (doc.RootElement.TryGetProperty("response",
-                                                               out var responseElement))
+                            string? errorMsg = errorElement.GetString();
+                            if (!string.IsNullOrWhiteSpace(errorMsg))
                             {
-                                var responseText = responseElement.GetString();
-                                if (!string.IsNullOrWhiteSpace(responseText))
-                                {
-                                    fullResponse.Append(responseText);
-                                }
+                                return $"Ollama error: {errorMsg}";
+                            }
+                        }
+
+                        // 2. Modern /api/chat format: { "message": { "role": "assistant", "content": "...", "thinking": "..." } }
+                        // Intentionally ignores "thinking" / "reasoning" fields and reads only "content".
+                        if (root.TryGetProperty("message", out var messageElement) &&
+                            messageElement.ValueKind == JsonValueKind.Object &&
+                            messageElement.TryGetProperty("content", out var contentElement) &&
+                            contentElement.ValueKind == JsonValueKind.String)
+                        {
+                            string? contentText = contentElement.GetString();
+                            if (!string.IsNullOrEmpty(contentText))
+                            {
+                                fullResponse.Append(contentText);
+                                continue;
+                            }
+                        }
+
+                        // 3. Standard /api/generate format: { "response": "...", "thinking": "..." }
+                        // Intentionally ignores top-level "thinking" / "reasoning" fields.
+                        if (root.TryGetProperty("response", out var responseElement) &&
+                            responseElement.ValueKind == JsonValueKind.String)
+                        {
+                            string? responseText = responseElement.GetString();
+                            if (!string.IsNullOrEmpty(responseText))
+                            {
+                                fullResponse.Append(responseText);
                             }
                         }
                     }
                     catch (JsonException ex)
                     {
-                        // Log parsing errors and continue with other lines
                         Console.WriteLine($"Error parsing JSON line: {ex.Message}");
-                        continue;
                     }
                 }
 
-                // Return the full response or a default message if no response was found
-                return fullResponse.Length > 0
-                    ? fullResponse.ToString()
+                string cleanedResponse = StripThinkingTags(fullResponse.ToString());
+
+                return !string.IsNullOrWhiteSpace(cleanedResponse)
+                    ? cleanedResponse
                     : "No response.";
             }
-            catch (JsonException ex)
+            catch (Exception ex)
             {
-                // Handle errors during response parsing
                 return $"Error parsing response: {ex.Message}";
             }
+        }
+
+        /// <summary>
+        /// Removes inline <think>...</think> and <thought>...</thought> blocks
+        /// emitted by reasoning models so only the final answer is returned.
+        /// </summary>
+        public static string StripThinkingTags(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return string.Empty;
+            }
+
+            string cleaned = ThinkBlockRegex().Replace(text, string.Empty);
+            cleaned = UnclosedThinkBlockRegex().Replace(cleaned, string.Empty);
+            return cleaned.Trim();
+        }
+
+        private static string? TryExtractError(string rawJson)
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(rawJson);
+                if (doc.RootElement.TryGetProperty("error", out var errorElement) &&
+                    errorElement.ValueKind == JsonValueKind.String)
+                {
+                    return errorElement.GetString();
+                }
+            }
+            catch
+            {
+                // Ignore non-JSON error bodies
+            }
+
+            return null;
         }
     }
 }
