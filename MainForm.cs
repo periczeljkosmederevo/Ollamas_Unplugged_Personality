@@ -172,15 +172,19 @@ namespace Ollamas_Unplugged_Personality
         /// </param>
         private void LoadConfiguration(string fileName)
         {
-            // Read the configuration from disk, appending the standard
-            // file extension to the provided file name.
             _config = OllamaConfigurationModelIO
                 .LoadConfiguration($"{fileName}{_defaultConfigFileExtension}");
 
-            // Push the loaded values into the form controls, then apply them
-            // to the model instance, guarding file operations behind a
-            // user-confirmation callback.
-            OllamaModelConfigurator.ApplyConfigurationToForm(this, _config);
+            _initializationIsFinished = false;
+            try
+            {
+                OllamaModelConfigurator.ApplyConfigurationToForm(this, _config);
+            }
+            finally
+            {
+                _initializationIsFinished = true;
+            }
+
             OllamaModelConfigurator.ConfigureModel(_ollama, _config, ConfirmFileOperation);
         }
 
