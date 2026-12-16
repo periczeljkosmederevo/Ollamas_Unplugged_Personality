@@ -69,8 +69,10 @@ namespace Ollamas_Unplugged_Personality
 
             // Wire the model up with the HTTP communication handler and hook
             // the model's status callback to the UI status updater.
-            _ollama = new OllamaModel(new ApiCommunicationHandler(_apiUrl));
-            _ollama.OnToolStatus = UpdateAgentStatus;
+            _ollama = new OllamaModel(new ApiCommunicationHandler(_apiUrl))
+            {
+                OnToolStatus = UpdateAgentStatus
+            };
 
             // Perform the async setup (reset state, check Ollama environment, populate dropdowns).
             InitializeForm();
@@ -117,9 +119,9 @@ namespace Ollamas_Unplugged_Personality
 
         /// <summary>
         /// Verifies that Ollama is installed and running when the main form starts,
-        /// attempts to launch the local service silently if stopped, populates the
-        /// model dropdowns, and prompts the user to open the Model Manager if no
-        /// local models are installed yet.
+        /// offers one-click installation if missing, attempts to launch the local service
+        /// silently if stopped, populates the model dropdowns, and prompts the user to open
+        /// the Model Manager if no local models are installed yet.
         /// </summary>
         private async Task InitializeOllamaEnvironmentAsync()
         {
@@ -134,7 +136,6 @@ namespace Ollamas_Unplugged_Personality
                         return;
                     }
                 }
-
 
                 // Attempt to start 'ollama serve' silently in the background.
                 TryStartOllamaServer();
@@ -221,15 +222,21 @@ namespace Ollamas_Unplugged_Personality
         }
 
         /// <summary>
-        /// Attempts to launch the local Ollama server process silently in the background.
+        /// Attempts to launch the local Ollama server process silently in the background,
+        /// preferring the explicit per-user installation path so it works immediately
+        /// after a fresh installation without requiring a process restart.
         /// </summary>
         private static void TryStartOllamaServer()
         {
             try
             {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string defaultExePath = Path.Combine(localAppData, "Programs", "Ollama", "ollama.exe");
+                string executable = File.Exists(defaultExePath) ? defaultExePath : "ollama";
+
                 Process.Start(new ProcessStartInfo
                 {
-                    FileName = "ollama",
+                    FileName = executable,
                     Arguments = "serve",
                     UseShellExecute = false,
                     CreateNoWindow = true
@@ -243,7 +250,8 @@ namespace Ollamas_Unplugged_Personality
 
         /// <summary>
         /// Displays a modal dialog informing the user that Ollama is not installed,
-        /// offering both one-click automatic installation and a manual download link.
+        /// offering both one-click automatic installation with a visual progress
+        /// indicator and a manual download link.
         /// </summary>
         /// <returns><see langword="true"/> if automatic installation succeeded; otherwise <see langword="false"/>.</returns>
         private bool ShowOllamaNotInstalledDialog()
@@ -258,7 +266,7 @@ namespace Ollamas_Unplugged_Personality
                 StartPosition = FormStartPosition.CenterParent,
                 MaximizeBox = false,
                 MinimizeBox = false,
-                ClientSize = new Size(490, 210),
+                ClientSize = new Size(500, 245),
                 Font = new Font("Verdana", 9.75F, FontStyle.Regular)
             };
 
@@ -275,7 +283,7 @@ namespace Ollamas_Unplugged_Personality
                 Text = "Ollama was not detected on this system.\n\n" +
                        "You can install Ollama automatically now, or download it manually from the official website:",
                 Location = new Point(66, 18),
-                Size = new Size(404, 68)
+                Size = new Size(414, 68)
             };
 
             var downloadLinkLabel = new LinkLabel
@@ -305,18 +313,28 @@ namespace Ollamas_Unplugged_Personality
                 }
             };
 
+            var installProgressBar = new ProgressBar
+            {
+                Location = new Point(66, 122),
+                Size = new Size(414, 22),
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Visible = false
+            };
+
             var statusLabel = new Label
             {
                 Text = string.Empty,
-                Location = new Point(66, 122),
-                Size = new Size(404, 24),
+                Location = new Point(66, 150),
+                Size = new Size(414, 34),
                 ForeColor = SystemColors.ControlDarkDark
             };
 
             var installNowButton = new Button
             {
                 Text = "Install Ollama Now",
-                Location = new Point(195, 160),
+                Location = new Point(205, 196),
                 Size = new Size(175, 32)
             };
 
@@ -324,7 +342,7 @@ namespace Ollamas_Unplugged_Personality
             {
                 Text = "Close",
                 DialogResult = DialogResult.Cancel,
-                Location = new Point(380, 160),
+                Location = new Point(390, 196),
                 Size = new Size(90, 32)
             };
 
@@ -333,21 +351,43 @@ namespace Ollamas_Unplugged_Personality
                 installNowButton.Enabled = false;
                 closeButton.Enabled = false;
                 downloadLinkLabel.Enabled = false;
-                statusLabel.Text = "Installing Ollama via official installer... Please wait.";
+
+                installProgressBar.Visible = true;
+                installProgressBar.Style = ProgressBarStyle.Marquee;
+                installProgressBar.MarqueeAnimationSpeed = 30;
+                statusLabel.Text = "Downloading and installing Ollama... This may take a few minutes.";
+
+                var progress = new Progress<string>(statusText =>
+                {
+                    if (!string.IsNullOrWhiteSpace(statusText) && !dialog.IsDisposed)
+                    {
+                        statusLabel.Text = statusText.Length > 75
+                            ? statusText[..72] + "..."
+                            : statusText;
+                    }
+                });
 
                 try
                 {
-                    installedSuccessfully = await RunDirectOllamaInstallAsync();
+                    installedSuccessfully = await RunDirectOllamaInstallAsync(progress);
 
                     if (installedSuccessfully && IsOllamaInstalled())
                     {
+                        installProgressBar.Style = ProgressBarStyle.Blocks;
+                        installProgressBar.Value = 100;
                         statusLabel.Text = "Ollama installed successfully!";
+                        await Task.Delay(600);
+
                         dialog.DialogResult = DialogResult.OK;
                         dialog.Close();
                     }
                     else
                     {
+                        installProgressBar.Style = ProgressBarStyle.Blocks;
+                        installProgressBar.Value = 0;
+                        installProgressBar.Visible = false;
                         statusLabel.Text = "Installation did not complete. Try manual download above.";
+
                         MessageBox.Show(
                             dialog,
                             "Automatic installation could not be verified.\nPlease use the link above to download and install Ollama manually.",
@@ -358,7 +398,11 @@ namespace Ollamas_Unplugged_Personality
                 }
                 catch (Exception ex)
                 {
+                    installProgressBar.Style = ProgressBarStyle.Blocks;
+                    installProgressBar.Value = 0;
+                    installProgressBar.Visible = false;
                     statusLabel.Text = "Installation failed.";
+
                     MessageBox.Show(
                         dialog,
                         $"Automatic installation failed:\n\n{ex.Message}",
@@ -377,6 +421,7 @@ namespace Ollamas_Unplugged_Personality
             dialog.Controls.Add(iconBox);
             dialog.Controls.Add(messageLabel);
             dialog.Controls.Add(downloadLinkLabel);
+            dialog.Controls.Add(installProgressBar);
             dialog.Controls.Add(statusLabel);
             dialog.Controls.Add(installNowButton);
             dialog.Controls.Add(closeButton);
@@ -388,30 +433,50 @@ namespace Ollamas_Unplugged_Personality
         }
 
         /// <summary>
-        /// Executes the official Ollama PowerShell installer script asynchronously.
+        /// Executes the official Ollama PowerShell installer script asynchronously and streams
+        /// real-time status lines back to the UI progress reporter.
         /// </summary>
+        /// <param name="progress">Optional progress reporter receiving live installer output lines.</param>
         /// <returns><see langword="true"/> if the installer process exited with code 0; otherwise <see langword="false"/>.</returns>
-        private static async Task<bool> RunDirectOllamaInstallAsync()
+        private static async Task<bool> RunDirectOllamaInstallAsync(IProgress<string>? progress = null)
         {
             using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
-                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"irm https://ollama.com/install.ps1 | iex\"",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"$ProgressPreference = 'SilentlyContinue'; irm https://ollama.com/install.ps1 | iex\"",
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
+                },
+                EnableRaisingEvents = true
+            };
+
+            process.OutputDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data))
+                {
+                    progress?.Report(e.Data.Trim());
+                }
+            };
+
+            process.ErrorDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data))
+                {
+                    progress?.Report(e.Data.Trim());
                 }
             };
 
             process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+
             await process.WaitForExitAsync();
             return process.ExitCode == 0;
         }
-
-
 
         /// <summary>
         /// Handles clicks on the "Get Response" button. If the input box is
