@@ -9,8 +9,9 @@ namespace Ollamas_Unplugged_Personality.Utilities
 {
     /// <summary>
     /// Provides sandboxed file-system operations (<c>list_directory</c>, <c>read_file</c>,
-    /// <c>write_file</c>, <c>create_directory</c>, and <c>delete_file</c>) invoked by an AI model
-    /// via JSON tool calls, enforcing root-directory path isolation and optional user confirmation.
+    /// <c>write_file</c>, <c>replace_in_file</c>, <c>create_directory</c>, and <c>delete_file</c>)
+    /// invoked by an AI model via JSON tool calls, enforcing root-directory path isolation and
+    /// optional user confirmation.
     /// </summary>
     public class FileSystemToolService
     {
@@ -76,6 +77,11 @@ namespace Ollamas_Unplugged_Personality.Utilities
                     "write_file" => WriteFile(
                         GetStringArg(arguments, "relative_path", ""),
                         GetStringArg(arguments, "content", "")),
+                    "replace_in_file" => ReplaceInFile(
+                        GetStringArg(arguments, "relative_path", ""),
+                        GetStringArg(arguments, "old_text", ""),
+                        GetStringArg(arguments, "new_text", ""),
+                        GetBoolArg(arguments, "replace_all", false)),
                     "create_directory" => CreateDirectory(GetStringArg(arguments, "relative_path", "")),
                     "delete_file" => DeleteFile(GetStringArg(arguments, "relative_path", "")),
                     _ => $"Greška: Nepoznat alat '{functionName}'."
@@ -200,6 +206,69 @@ namespace Ollamas_Unplugged_Personality.Utilities
         }
 
         /// <summary>
+        /// Performs a targeted search-and-replace edit inside an existing workspace file without
+        /// rewriting the entire file, normalizing line endings to match the target file and
+        /// requiring explicit user approval via <see cref="_confirmWriteAction"/>.
+        /// </summary>
+        /// <param name="relativePath">Relative path of the target file to modify.</param>
+        /// <param name="oldText">The exact text block to locate in the file.</param>
+        /// <param name="newText">The replacement text block.</param>
+        /// <param name="replaceAll">
+        /// When <see langword="true"/>, replaces all occurrences of <paramref name="oldText"/>;
+        /// when <see langword="false"/>, requires a unique match to prevent unintended edits.
+        /// </param>
+        /// <returns>A status message describing the outcome or any validation error.</returns>
+        public string ReplaceInFile(string relativePath, string oldText, string newText, bool replaceAll = false)
+        {
+            string fullPath = ResolveSafePath(relativePath);
+            if (!File.Exists(fullPath))
+                return $"Greška: Fajl '{relativePath}' ne postoji.";
+
+            if (string.IsNullOrEmpty(oldText))
+                return "Greška: Parametar 'old_text' ne sme biti prazan.";
+
+            var info = new FileInfo(fullPath);
+            if (info.Length > 500_000)
+                return $"Greška: Fajl '{relativePath}' je prevelik ({info.Length} bajtova) za parcijalnu izmenu.";
+
+            string fileContent = File.ReadAllText(fullPath, Encoding.UTF8);
+
+            // Detect the file's dominant line ending so JSON "\n" blocks match Windows "\r\n" files cleanly.
+            bool usesCrlf = fileContent.Contains("\r\n", StringComparison.Ordinal);
+            string normalizedOld = NormalizeLineEndings(oldText, usesCrlf);
+            string normalizedNew = NormalizeLineEndings(newText ?? string.Empty, usesCrlf);
+
+            int matchCount = CountOccurrences(fileContent, normalizedOld);
+            if (matchCount == 0)
+            {
+                return $"Greška: Traženi blok teksta ('old_text') nije pronađen u fajlu '{relativePath}'. " +
+                       "Proveri tačnost razmaka, uvlačenja (indentation) i naziva promenljivih pomoću 'read_file'.";
+            }
+
+            if (matchCount > 1 && !replaceAll)
+            {
+                return $"Greška: Pronađeno je {matchCount} poklapanja za 'old_text' u fajlu '{relativePath}'. " +
+                       "Dodaj više okolnih linija konteksta u 'old_text' da bi izmena bila jedinstvena, ili postavi 'replace_all' na true.";
+            }
+
+            string diffPreview = $"--- PRE ---\n{normalizedOld}\n\n+++ POSLE +++\n{normalizedNew}";
+            string actionDescription = $"Parcijalna izmena fajla: {relativePath} ({(replaceAll ? $"{matchCount} zamena" : "1 zamena")})";
+
+            // Require explicit user approval before modifying the file on disk.
+            if (_confirmWriteAction != null && !_confirmWriteAction(actionDescription, diffPreview))
+            {
+                return "Korisnik je odbio parcijalnu izmenu ovog fajla.";
+            }
+
+            string updatedContent = replaceAll
+                ? fileContent.Replace(normalizedOld, normalizedNew, StringComparison.Ordinal)
+                : ReplaceFirstOccurrence(fileContent, normalizedOld, normalizedNew);
+
+            File.WriteAllText(fullPath, updatedContent, new UTF8Encoding(false));
+            return $"Uspešno izvršena parcijalna izmena ({(replaceAll ? matchCount : 1)}x) u fajlu: {relativePath}";
+        }
+
+        /// <summary>
         /// Creates a directory (including any intermediate subdirectories) at the specified
         /// workspace-relative path.
         /// </summary>
@@ -235,6 +304,45 @@ namespace Ollamas_Unplugged_Personality.Utilities
         }
 
         /// <summary>
+        /// Normalizes line endings in <paramref name="text"/> to either CRLF (<c>\r\n</c>) or LF (<c>\n</c>).
+        /// </summary>
+        private static string NormalizeLineEndings(string text, bool useCrlf)
+        {
+            string lfOnly = text.Replace("\r\n", "\n", StringComparison.Ordinal);
+            return useCrlf ? lfOnly.Replace("\n", "\r\n", StringComparison.Ordinal) : lfOnly;
+        }
+
+        /// <summary>
+        /// Counts non-overlapping ordinal occurrences of <paramref name="substring"/> inside <paramref name="source"/>.
+        /// </summary>
+        private static int CountOccurrences(string source, string substring)
+        {
+            int count = 0;
+            int index = 0;
+            while ((index = source.IndexOf(substring, index, StringComparison.Ordinal)) != -1)
+            {
+                count++;
+                index += substring.Length;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Replaces only the first ordinal occurrence of <paramref name="oldValue"/> with <paramref name="newValue"/>.
+        /// </summary>
+        private static string ReplaceFirstOccurrence(string source, string oldValue, string newValue)
+        {
+            int index = source.IndexOf(oldValue, StringComparison.Ordinal);
+            if (index < 0)
+                return source;
+
+            return string.Concat(
+                source.AsSpan(0, index),
+                newValue,
+                source.AsSpan(index + oldValue.Length));
+        }
+
+        /// <summary>
         /// Safely extracts a string property from a JSON object <see cref="JsonElement"/>,
         /// returning <paramref name="defaultValue"/> if the property is missing or not a string.
         /// </summary>
@@ -249,6 +357,25 @@ namespace Ollamas_Unplugged_Personality.Utilities
                 prop.ValueKind == JsonValueKind.String)
             {
                 return prop.GetString() ?? defaultValue;
+            }
+            return defaultValue;
+        }
+
+        /// <summary>
+        /// Safely extracts a boolean property from a JSON object <see cref="JsonElement"/>,
+        /// returning <paramref name="defaultValue"/> if the property is missing or not a boolean.
+        /// </summary>
+        /// <param name="element">The JSON object containing tool arguments.</param>
+        /// <param name="propertyName">The name of the JSON property to read.</param>
+        /// <param name="defaultValue">Fallback value returned when the property is absent or invalid.</param>
+        /// <returns>The extracted boolean value, or <paramref name="defaultValue"/>.</returns>
+        private static bool GetBoolArg(JsonElement element, string propertyName, bool defaultValue)
+        {
+            if (element.ValueKind == JsonValueKind.Object &&
+                element.TryGetProperty(propertyName, out JsonElement prop) &&
+                (prop.ValueKind == JsonValueKind.True || prop.ValueKind == JsonValueKind.False))
+            {
+                return prop.GetBoolean();
             }
             return defaultValue;
         }

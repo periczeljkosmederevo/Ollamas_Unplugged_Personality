@@ -313,7 +313,7 @@ namespace Ollamas_Unplugged_Personality.Api
         /// <summary>
         /// Builds the OpenAI/Ollama-compatible JSON tool schema describing the supported
         /// sandboxed file-system operations (<c>list_directory</c>, <c>read_file</c>,
-        /// <c>write_file</c>, <c>create_directory</c>, and <c>delete_file</c>).
+        /// <c>write_file</c>, <c>replace_in_file</c>, <c>create_directory</c>, and <c>delete_file</c>).
         /// </summary>
         /// <returns>A <see cref="JsonArray"/> containing function tool definitions.</returns>
         private static JsonArray BuildFileSystemToolsSchema()
@@ -358,7 +358,7 @@ namespace Ollamas_Unplugged_Personality.Api
                 "type": "function",
                 "function": {
                   "name": "write_file",
-                  "description": "Creates a new file or overwrites an existing file with provided text content.",
+                  "description": "Creates a new file or overwrites an existing file with provided text content. Use only for new files or full file replacements.",
                   "parameters": {
                     "type": "object",
                     "properties": {
@@ -372,6 +372,35 @@ namespace Ollamas_Unplugged_Personality.Api
                       }
                     },
                     "required": ["relative_path", "content"]
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "replace_in_file",
+                  "description": "Replaces a specific existing text block inside a file with new text without rewriting the entire file. Strongly preferred over write_file when editing existing code files.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "relative_path": {
+                        "type": "string",
+                        "description": "Relative path of the existing file to modify."
+                      },
+                      "old_text": {
+                        "type": "string",
+                        "description": "Exact existing text block to find and replace. Include 2-3 surrounding lines so the match is unique."
+                      },
+                      "new_text": {
+                        "type": "string",
+                        "description": "New text block that replaces old_text."
+                      },
+                      "replace_all": {
+                        "type": "boolean",
+                        "description": "Optional. Set to true only if all occurrences of old_text should be replaced; defaults to false."
+                      }
+                    },
+                    "required": ["relative_path", "old_text", "new_text"]
                   }
                 }
               },

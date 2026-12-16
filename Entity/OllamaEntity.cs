@@ -190,8 +190,9 @@ namespace Ollamas_Unplugged_Personality.Entity
             {
                 sb.AppendLine("Ensure factual accuracy.");
             }
-            sb.AppendLine("You have access to the user's local workspace directory via file system tools (`list_directory`, `read_file`, `write_file`, `create_directory`, `delete_file`).");
+            sb.AppendLine("You have access to the user's local workspace directory via file system tools (`list_directory`, `read_file`, `replace_in_file`, `write_file`, `create_directory`, `delete_file`).");
             sb.AppendLine("When asked to inspect, analyze, or modify project files, ALWAYS use `list_directory` first to discover exact file paths, then `read_file` to read the actual code before responding or making changes.");
+            sb.AppendLine("When modifying an existing file (especially larger files like `MainForm.Designer.cs` or `MainForm.cs`), ALWAYS prefer `replace_in_file` over `write_file` so you only replace the exact target block instead of rewriting the entire file. Use `write_file` only when creating new files or completely replacing very small files.");
             return sb.ToString();
         }
 
