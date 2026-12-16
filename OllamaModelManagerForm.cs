@@ -48,21 +48,21 @@ namespace Ollamas_Unplugged_Personality
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(560, 410);
+            ClientSize = new Size(660, 430);
             Font = new Font("Verdana", 9.75F, FontStyle.Regular);
 
             _pullLabel = new Label
             {
                 Text = "Select an agentic/chat model (sorted by strength) or type any model tag:",
                 Location = new Point(16, 14),
-                Size = new Size(528, 22)
+                Size = new Size(628, 22)
             };
 
             _libraryLinkLabel = new LinkLabel
             {
                 Text = "Browse all models at ollama.com/library",
                 Location = new Point(16, 38),
-                Size = new Size(528, 20)
+                Size = new Size(628, 20)
             };
             _libraryLinkLabel.LinkClicked += LibraryLinkLabel_LinkClicked;
 
@@ -72,7 +72,9 @@ namespace Ollamas_Unplugged_Personality
                 AutoCompleteMode = AutoCompleteMode.SuggestAppend,
                 AutoCompleteSource = AutoCompleteSource.ListItems,
                 Location = new Point(16, 65),
-                Size = new Size(340, 26)
+                Size = new Size(440, 26),
+                DropDownWidth = 480,
+                MaxDropDownItems = 14
             };
             _recommendedModelsComboBox.Items.AddRange(new object[]
             {
@@ -89,7 +91,7 @@ namespace Ollamas_Unplugged_Personality
             _downloadButton = new Button
             {
                 Text = "Download",
-                Location = new Point(364, 63),
+                Location = new Point(464, 63),
                 Size = new Size(92, 29)
             };
             _downloadButton.Click += DownloadButton_Click;
@@ -97,7 +99,7 @@ namespace Ollamas_Unplugged_Personality
             _cancelButton = new Button
             {
                 Text = "Cancel",
-                Location = new Point(462, 63),
+                Location = new Point(562, 63),
                 Size = new Size(82, 29),
                 Enabled = false
             };
@@ -106,7 +108,7 @@ namespace Ollamas_Unplugged_Personality
             _downloadProgressBar = new ProgressBar
             {
                 Location = new Point(16, 102),
-                Size = new Size(528, 22),
+                Size = new Size(628, 22),
                 Minimum = 0,
                 Maximum = 100
             };
@@ -115,21 +117,21 @@ namespace Ollamas_Unplugged_Personality
             {
                 Text = "Status: Loading online model library...",
                 Location = new Point(16, 130),
-                Size = new Size(528, 34),
+                Size = new Size(628, 38),
                 ForeColor = SystemColors.ControlDarkDark
             };
 
             _installedLabel = new Label
             {
                 Text = "Installed local models (select a model to delete):",
-                Location = new Point(16, 174),
-                Size = new Size(528, 22)
+                Location = new Point(16, 178),
+                Size = new Size(628, 22)
             };
 
             _installedModelsListBox = new ListBox
             {
-                Location = new Point(16, 200),
-                Size = new Size(528, 152)
+                Location = new Point(16, 204),
+                Size = new Size(628, 166)
             };
             _installedModelsListBox.SelectedIndexChanged += (_, _) =>
             {
@@ -139,7 +141,7 @@ namespace Ollamas_Unplugged_Personality
             _deleteButton = new Button
             {
                 Text = "Delete Selected",
-                Location = new Point(16, 364),
+                Location = new Point(16, 382),
                 Size = new Size(155, 32),
                 Enabled = false
             };
@@ -148,7 +150,7 @@ namespace Ollamas_Unplugged_Personality
             _closeButton = new Button
             {
                 Text = "Close",
-                Location = new Point(454, 364),
+                Location = new Point(554, 382),
                 Size = new Size(90, 32)
             };
             _closeButton.Click += (_, _) => Close();

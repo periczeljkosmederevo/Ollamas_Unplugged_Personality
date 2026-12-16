@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Ollamas_Unplugged_Personality
+namespace Ollamas_Unplugged_Personality.Services
 {
     /// <summary>
     /// Represents a progress update reported during an Ollama model pull operation.
@@ -32,7 +32,8 @@ namespace Ollamas_Unplugged_Personality
     }
 
     /// <summary>
-    /// Represents metadata for an Ollama library model including tool-calling support and parameter size.
+    /// Represents metadata for an Ollama library model including tool-calling support,
+    /// parameter sizes, and estimated download size.
     /// </summary>
     public sealed class OllamaLibraryModelInfo
     {
@@ -47,9 +48,20 @@ namespace Ollamas_Unplugged_Personality
         public bool SupportsTools { get; set; }
 
         /// <summary>
-        /// Gets or sets the maximum advertised parameter size in billions (e.g. 32 for 32B).
+        /// Gets or sets the default (smallest standard) parameter size in billions.
+        /// </summary>
+        public double DefaultParametersBillions { get; set; }
+
+        /// <summary>
+        /// Gets or sets the maximum advertised parameter size in billions.
         /// </summary>
         public double MaxParametersBillions { get; set; }
+
+        /// <summary>
+        /// Gets the estimated download size in GB for the default tag (based on ~0.62 GB per billion parameters in Q4_K_M).
+        /// </summary>
+        public double EstimatedDefaultSizeGb =>
+            DefaultParametersBillions > 0 ? Math.Round(DefaultParametersBillions * 0.62, 1) : 0;
 
         /// <summary>
         /// Gets the formatted display string shown in the Model Manager dropdown.
@@ -59,10 +71,21 @@ namespace Ollamas_Unplugged_Personality
             get
             {
                 string capability = SupportsTools ? "Agentic / Tools" : "Chat";
-                string size = MaxParametersBillions > 0
-                    ? $" | up to {MaxParametersBillions:0.#}B"
+                string paramRange = MaxParametersBillions > 0
+                    ? (Math.Abs(MaxParametersBillions - DefaultParametersBillions) > 0.1
+                        ? $"{DefaultParametersBillions:0.#}B–{MaxParametersBillions:0.#}B"
+                        : $"{MaxParametersBillions:0.#}B")
                     : string.Empty;
-                return $"{Name}  [{capability}{size}]";
+
+                string sizePart = EstimatedDefaultSizeGb > 0
+                    ? $" | ~{EstimatedDefaultSizeGb:0.0} GB"
+                    : string.Empty;
+
+                string details = string.IsNullOrEmpty(paramRange)
+                    ? $"{capability}{sizePart}"
+                    : $"{capability} | {paramRange}{sizePart}";
+
+                return $"{Name}  [{details}]";
             }
         }
     }
@@ -70,7 +93,7 @@ namespace Ollamas_Unplugged_Personality
     /// <summary>
     /// Provides asynchronous operations for managing models and checking the status of a local Ollama server.
     /// </summary>
-    public static partial class OllamaModelService
+    public static class OllamaModelService
     {
         private static readonly HttpClient _streamingHttpClient = new()
         {
@@ -87,18 +110,21 @@ namespace Ollamas_Unplugged_Personality
             Timeout = TimeSpan.FromSeconds(15)
         };
 
-        [GeneratedRegex(@"<li[^>]*>[\s\S]*?href=[""']/library/([a-zA-Z0-9._:-]+)[""'][\s\S]*?</li>", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
-        private static partial Regex LibraryListItemRegex();
+        private static readonly Regex _libraryListItemRegex = new(
+            @"<li[^>]*>[\s\S]*?href=[""']/library/([a-zA-Z0-9._:-]+)[""'][\s\S]*?</li>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-        [GeneratedRegex(@"\b(\d+(?:\.\d+)?)\s*[bB]\b", RegexOptions.Compiled)]
-        private static partial Regex ParameterSizeRegex();
+        private static readonly Regex _parameterSizeRegex = new(
+            @"\b(\d+(?:\.\d+)?)\s*[bB]\b",
+            RegexOptions.Compiled);
+
+        private static readonly Regex _exactFileSizeRegex = new(
+            @"\b(\d+(?:\.\d+)?)\s*(GB|MB)\b",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         /// <summary>
         /// Checks whether the local Ollama server is reachable and responding.
         /// </summary>
-        /// <param name="baseUrl">The base URL of the Ollama server (default: "http://localhost:11434").</param>
-        /// <param name="cancellationToken">Token used to cancel the health check.</param>
-        /// <returns><see langword="true"/> if the server responds successfully; otherwise <see langword="false"/>.</returns>
         public static async Task<bool> IsServerRunningAsync(
             string baseUrl = "http://localhost:11434",
             CancellationToken cancellationToken = default)
@@ -121,14 +147,23 @@ namespace Ollamas_Unplugged_Personality
         /// <summary>
         /// Retrieves the list of model names currently installed on the local Ollama server.
         /// </summary>
-        /// <param name="baseUrl">The base URL of the Ollama server.</param>
-        /// <param name="cancellationToken">Token used to cancel the request.</param>
-        /// <returns>A list of installed model names.</returns>
         public static async Task<List<string>> GetLocalModelsAsync(
             string baseUrl = "http://localhost:11434",
             CancellationToken cancellationToken = default)
         {
-            var models = new List<string>();
+            List<(string Name, long SizeBytes)> detailed =
+                await GetLocalModelsWithSizesAsync(baseUrl, cancellationToken).ConfigureAwait(false);
+            return detailed.Select(m => m.Name).ToList();
+        }
+
+        /// <summary>
+        /// Retrieves the list of installed local models along with their exact disk sizes in bytes.
+        /// </summary>
+        public static async Task<List<(string Name, long SizeBytes)>> GetLocalModelsWithSizesAsync(
+            string baseUrl = "http://localhost:11434",
+            CancellationToken cancellationToken = default)
+        {
+            var models = new List<(string Name, long SizeBytes)>();
             string normalizedUrl = NormalizeBaseUrl(baseUrl);
 
             using HttpResponseMessage response = await _quickHttpClient
@@ -150,7 +185,12 @@ namespace Ollamas_Unplugged_Personality
                         string? name = nameElement.GetString();
                         if (!string.IsNullOrWhiteSpace(name))
                         {
-                            models.Add(name);
+                            long sizeBytes = item.TryGetProperty("size", out JsonElement sizeElement) &&
+                                             sizeElement.ValueKind == JsonValueKind.Number
+                                ? sizeElement.GetInt64()
+                                : 0;
+
+                            models.Add((name, sizeBytes));
                         }
                     }
                 }
@@ -160,30 +200,93 @@ namespace Ollamas_Unplugged_Personality
         }
 
         /// <summary>
-        /// Fetches available models from the official Ollama online library (<c>https://ollama.com/library</c>),
-        /// classifies their agentic/tool-calling capability and parameter strength, and sorts them with
-        /// agentic (tools) models first, ordered from strongest to lightest.
+        /// Fetches the exact download size (e.g., "4.9 GB") for a specific model or tag from its official
+        /// Ollama library page (<c>https://ollama.com/library/&lt;model&gt;</c>).
         /// </summary>
-        /// <param name="cancellationToken">Token used to cancel the HTTP request.</param>
-        /// <returns>A sorted list of <see cref="OllamaLibraryModelInfo"/> items.</returns>
+        public static async Task<string?> GetExactModelSizeAsync(
+            string modelNameWithOptionalTag,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(modelNameWithOptionalTag))
+            {
+                return null;
+            }
+
+            string trimmed = modelNameWithOptionalTag.Trim();
+            string baseName = trimmed.Split(':')[0];
+
+            try
+            {
+                using var request = new HttpRequestMessage(
+                    HttpMethod.Get,
+                    $"https://ollama.com/library/{Uri.EscapeDataString(baseName)}");
+                request.Headers.UserAgent.ParseAdd("OllamasUnpluggedPersonality/1.0");
+
+                using HttpResponseMessage response = await _quickHttpClient
+                    .SendAsync(request, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    return null;
+                }
+
+                string html = await response.Content
+                    .ReadAsStringAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                // If a specific tag was requested (e.g. "qwen2.5-coder:7b"), search near that tag first.
+                int searchStartIndex = 0;
+                if (trimmed.Contains(':'))
+                {
+                    int tagIndex = html.IndexOf(trimmed, StringComparison.OrdinalIgnoreCase);
+                    if (tagIndex >= 0)
+                    {
+                        searchStartIndex = tagIndex;
+                    }
+                }
+
+                string slice = searchStartIndex > 0
+                    ? html.Substring(searchStartIndex, Math.Min(1500, html.Length - searchStartIndex))
+                    : html;
+
+                Match sizeMatch = _exactFileSizeRegex.Match(slice);
+                if (sizeMatch.Success)
+                {
+                    return $"{sizeMatch.Groups[1].Value} {sizeMatch.Groups[2].Value.ToUpperInvariant()}";
+                }
+
+                return null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Fetches available models from the official Ollama online library (<c>https://ollama.com/library</c>),
+        /// classifies their agentic/tool-calling capability, parameter sizes, and estimated download size,
+        /// and sorts them with agentic (tools) models first, ordered from strongest to lightest.
+        /// </summary>
         public static async Task<List<OllamaLibraryModelInfo>> GetSortedLibraryModelsAsync(
             CancellationToken cancellationToken = default)
         {
             var fallbackModels = new List<OllamaLibraryModelInfo>
             {
-                new() { Name = "llama3.3:70b", SupportsTools = true, MaxParametersBillions = 70 },
-                new() { Name = "qwen3:32b", SupportsTools = true, MaxParametersBillions = 32 },
-                new() { Name = "qwen2.5-coder:32b", SupportsTools = true, MaxParametersBillions = 32 },
-                new() { Name = "qwen3:14b", SupportsTools = true, MaxParametersBillions = 14 },
-                new() { Name = "qwen2.5-coder:14b", SupportsTools = true, MaxParametersBillions = 14 },
-                new() { Name = "qwen4:latest", SupportsTools = true, MaxParametersBillions = 8 },
-                new() { Name = "qwen3:8b", SupportsTools = true, MaxParametersBillions = 8 },
-                new() { Name = "qwen2.5-coder:7b", SupportsTools = true, MaxParametersBillions = 7 },
-                new() { Name = "mistral:latest", SupportsTools = true, MaxParametersBillions = 7 },
-                new() { Name = "llama3.2:latest", SupportsTools = true, MaxParametersBillions = 3 },
-                new() { Name = "deepseek-r1:14b", SupportsTools = false, MaxParametersBillions = 14 },
-                new() { Name = "phi4:latest", SupportsTools = false, MaxParametersBillions = 14 },
-                new() { Name = "gemma3:12b", SupportsTools = false, MaxParametersBillions = 12 }
+                new() { Name = "llama3.3:70b", SupportsTools = true, DefaultParametersBillions = 70, MaxParametersBillions = 70 },
+                new() { Name = "qwen3:32b", SupportsTools = true, DefaultParametersBillions = 32, MaxParametersBillions = 32 },
+                new() { Name = "qwen2.5-coder:32b", SupportsTools = true, DefaultParametersBillions = 32, MaxParametersBillions = 32 },
+                new() { Name = "qwen3:14b", SupportsTools = true, DefaultParametersBillions = 14, MaxParametersBillions = 14 },
+                new() { Name = "qwen2.5-coder:14b", SupportsTools = true, DefaultParametersBillions = 14, MaxParametersBillions = 14 },
+                new() { Name = "qwen4:latest", SupportsTools = true, DefaultParametersBillions = 8, MaxParametersBillions = 8 },
+                new() { Name = "qwen3:8b", SupportsTools = true, DefaultParametersBillions = 8, MaxParametersBillions = 8 },
+                new() { Name = "qwen2.5-coder:7b", SupportsTools = true, DefaultParametersBillions = 7, MaxParametersBillions = 7 },
+                new() { Name = "mistral:latest", SupportsTools = true, DefaultParametersBillions = 7, MaxParametersBillions = 7 },
+                new() { Name = "llama3.2:latest", SupportsTools = true, DefaultParametersBillions = 3, MaxParametersBillions = 3 },
+                new() { Name = "deepseek-r1:14b", SupportsTools = false, DefaultParametersBillions = 14, MaxParametersBillions = 14 },
+                new() { Name = "phi4:latest", SupportsTools = false, DefaultParametersBillions = 14, MaxParametersBillions = 14 },
+                new() { Name = "gemma3:12b", SupportsTools = false, DefaultParametersBillions = 12, MaxParametersBillions = 12 }
             };
 
             try
@@ -207,7 +310,7 @@ namespace Ollamas_Unplugged_Personality
                 var models = new List<OllamaLibraryModelInfo>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                foreach (Match itemMatch in LibraryListItemRegex().Matches(html))
+                foreach (Match itemMatch in _libraryListItemRegex.Matches(html))
                 {
                     string liHtml = itemMatch.Value;
                     string modelName = itemMatch.Groups[1].Value;
@@ -227,8 +330,10 @@ namespace Ollamas_Unplugged_Personality
                         modelName.Contains("devstral", StringComparison.OrdinalIgnoreCase) ||
                         modelName.Contains("command-r", StringComparison.OrdinalIgnoreCase);
 
+                    double minParams = double.MaxValue;
                     double maxParams = 0;
-                    foreach (Match sizeMatch in ParameterSizeRegex().Matches(liHtml))
+
+                    foreach (Match sizeMatch in _parameterSizeRegex.Matches(liHtml))
                     {
                         if (double.TryParse(
                             sizeMatch.Groups[1].Value,
@@ -236,17 +341,31 @@ namespace Ollamas_Unplugged_Personality
                             CultureInfo.InvariantCulture,
                             out double parsedB))
                         {
-                            if (parsedB > maxParams && parsedB <= 1000)
+                            if (parsedB > 0 && parsedB <= 1000)
                             {
-                                maxParams = parsedB;
+                                if (parsedB > maxParams)
+                                {
+                                    maxParams = parsedB;
+                                }
+
+                                if (parsedB < minParams)
+                                {
+                                    minParams = parsedB;
+                                }
                             }
                         }
+                    }
+
+                    if (minParams == double.MaxValue)
+                    {
+                        minParams = maxParams;
                     }
 
                     models.Add(new OllamaLibraryModelInfo
                     {
                         Name = modelName,
                         SupportsTools = supportsTools,
+                        DefaultParametersBillions = minParams,
                         MaxParametersBillions = maxParams
                     });
                 }
@@ -264,8 +383,6 @@ namespace Ollamas_Unplugged_Personality
         /// <summary>
         /// Fetches the sorted list of available model names from the official Ollama online library.
         /// </summary>
-        /// <param name="cancellationToken">Token used to cancel the HTTP request.</param>
-        /// <returns>A sorted list of available model names.</returns>
         public static async Task<List<string>> GetAvailableLibraryModelsAsync(
             CancellationToken cancellationToken = default)
         {
@@ -288,9 +405,6 @@ namespace Ollamas_Unplugged_Personality
                 .ToList();
         }
 
-        /// <summary>
-        /// Assigns a tie-breaker strength score for well-known coding and agentic model families.
-        /// </summary>
         private static int GetModelFamilyStrengthBonus(string name)
         {
             if (name.Contains("qwen4", StringComparison.OrdinalIgnoreCase) ||
@@ -325,10 +439,6 @@ namespace Ollamas_Unplugged_Personality
         /// <summary>
         /// Downloads (pulls) the specified model from the Ollama library with real-time progress reporting.
         /// </summary>
-        /// <param name="baseUrl">The base URL of the local Ollama server.</param>
-        /// <param name="modelName">The name and optional tag of the model to pull.</param>
-        /// <param name="progress">Optional progress reporter receiving status and percentage updates.</param>
-        /// <param name="cancellationToken">Token used to cancel the download operation.</param>
         public static async Task PullModelAsync(
             string baseUrl,
             string modelName,
@@ -421,9 +531,6 @@ namespace Ollamas_Unplugged_Personality
         /// <summary>
         /// Deletes an existing local model from the Ollama server.
         /// </summary>
-        /// <param name="baseUrl">The base URL of the local Ollama server.</param>
-        /// <param name="modelName">The exact name of the local model to delete.</param>
-        /// <param name="cancellationToken">Token used to cancel the request.</param>
         public static async Task DeleteModelAsync(
             string baseUrl,
             string modelName,
@@ -452,9 +559,6 @@ namespace Ollamas_Unplugged_Personality
             response.EnsureSuccessStatusCode();
         }
 
-        /// <summary>
-        /// Normalizes the Ollama server base URL by trimming trailing slashes and providing a default value.
-        /// </summary>
         private static string NormalizeBaseUrl(string? baseUrl)
         {
             return string.IsNullOrWhiteSpace(baseUrl)
