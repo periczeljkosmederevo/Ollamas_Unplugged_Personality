@@ -129,8 +129,10 @@ namespace Ollamas_Unplugged_Personality
             {
                 if (!IsOllamaInstalled())
                 {
-                    ShowOllamaNotInstalledDialog();
-                    return;
+                    if (!ShowOllamaNotInstalledDialog())
+                    {
+                        return;
+                    }
                 }
 
 
