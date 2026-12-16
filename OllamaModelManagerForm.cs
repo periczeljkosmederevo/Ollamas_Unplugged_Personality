@@ -48,46 +48,48 @@ namespace Ollamas_Unplugged_Personality
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(540, 410);
+            ClientSize = new Size(560, 410);
             Font = new Font("Verdana", 9.75F, FontStyle.Regular);
 
             _pullLabel = new Label
             {
-                Text = "Select a recommended model or type any Ollama model name:",
+                Text = "Select an agentic/chat model (sorted by strength) or type any model tag:",
                 Location = new Point(16, 14),
-                Size = new Size(508, 22)
+                Size = new Size(528, 22)
             };
 
             _libraryLinkLabel = new LinkLabel
             {
                 Text = "Browse all models at ollama.com/library",
                 Location = new Point(16, 38),
-                Size = new Size(508, 20)
+                Size = new Size(528, 20)
             };
             _libraryLinkLabel.LinkClicked += LibraryLinkLabel_LinkClicked;
 
             _recommendedModelsComboBox = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDown,
+                AutoCompleteMode = AutoCompleteMode.SuggestAppend,
+                AutoCompleteSource = AutoCompleteSource.ListItems,
                 Location = new Point(16, 65),
-                Size = new Size(320, 26)
+                Size = new Size(340, 26)
             };
             _recommendedModelsComboBox.Items.AddRange(new object[]
             {
-                "qwen4:latest",
-                "qwen2.5-coder:7b",
-                "llama3.2:latest",
-                "gemma3:4b",
-                "deepseek-r1:8b",
-                "mistral:latest",
-                "phi4:latest"
+                "qwen4:latest  [Agentic / Tools | up to 8B]",
+                "qwen2.5-coder:7b  [Agentic / Tools | up to 7B]",
+                "llama3.2:latest  [Agentic / Tools | up to 3B]",
+                "mistral:latest  [Agentic / Tools | up to 7B]",
+                "gemma3:4b  [Chat | up to 4B]",
+                "deepseek-r1:8b  [Chat | up to 8B]",
+                "phi4:latest  [Chat | up to 14B]"
             });
             _recommendedModelsComboBox.SelectedIndex = 0;
 
             _downloadButton = new Button
             {
                 Text = "Download",
-                Location = new Point(344, 63),
+                Location = new Point(364, 63),
                 Size = new Size(92, 29)
             };
             _downloadButton.Click += DownloadButton_Click;
@@ -95,7 +97,7 @@ namespace Ollamas_Unplugged_Personality
             _cancelButton = new Button
             {
                 Text = "Cancel",
-                Location = new Point(442, 63),
+                Location = new Point(462, 63),
                 Size = new Size(82, 29),
                 Enabled = false
             };
@@ -104,16 +106,16 @@ namespace Ollamas_Unplugged_Personality
             _downloadProgressBar = new ProgressBar
             {
                 Location = new Point(16, 102),
-                Size = new Size(508, 22),
+                Size = new Size(528, 22),
                 Minimum = 0,
                 Maximum = 100
             };
 
             _statusLabel = new Label
             {
-                Text = "Status: Ready.",
+                Text = "Status: Loading online model library...",
                 Location = new Point(16, 130),
-                Size = new Size(508, 34),
+                Size = new Size(528, 34),
                 ForeColor = SystemColors.ControlDarkDark
             };
 
@@ -121,13 +123,13 @@ namespace Ollamas_Unplugged_Personality
             {
                 Text = "Installed local models (select a model to delete):",
                 Location = new Point(16, 174),
-                Size = new Size(508, 22)
+                Size = new Size(528, 22)
             };
 
             _installedModelsListBox = new ListBox
             {
                 Location = new Point(16, 200),
-                Size = new Size(508, 152)
+                Size = new Size(528, 152)
             };
             _installedModelsListBox.SelectedIndexChanged += (_, _) =>
             {
@@ -146,7 +148,7 @@ namespace Ollamas_Unplugged_Personality
             _closeButton = new Button
             {
                 Text = "Close",
-                Location = new Point(434, 364),
+                Location = new Point(454, 364),
                 Size = new Size(90, 32)
             };
             _closeButton.Click += (_, _) => Close();
@@ -174,50 +176,6 @@ namespace Ollamas_Unplugged_Personality
         }
 
         /// <summary>
-        /// Populates the model dropdown with the full list of models fetched from the official Ollama online library.
-        /// </summary>
-        private async Task RefreshOnlineLibraryModelsAsync()
-        {
-            try
-            {
-                string currentText = _recommendedModelsComboBox.Text;
-                List<string> libraryModels = await OllamaModelService.GetAvailableLibraryModelsAsync();
-
-                if (libraryModels.Count > 0)
-                {
-                    _recommendedModelsComboBox.BeginUpdate();
-                    try
-                    {
-                        _recommendedModelsComboBox.Items.Clear();
-                        foreach (string model in libraryModels)
-                        {
-                            _recommendedModelsComboBox.Items.Add(model);
-                        }
-                    }
-                    finally
-                    {
-                        _recommendedModelsComboBox.EndUpdate();
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(currentText) &&
-                        _recommendedModelsComboBox.Items.Contains(currentText))
-                    {
-                        _recommendedModelsComboBox.SelectedItem = currentText;
-                    }
-                    else
-                    {
-                        _recommendedModelsComboBox.SelectedIndex = 0;
-                    }
-                }
-            }
-            catch
-            {
-                // Keep the initial recommended list if online refresh fails.
-            }
-        }
-
-
-        /// <summary>
         /// Refreshes the list of currently installed local models from the Ollama server.
         /// </summary>
         private async Task RefreshInstalledModelsAsync()
@@ -236,6 +194,46 @@ namespace Ollamas_Unplugged_Personality
             catch (Exception ex)
             {
                 _statusLabel.Text = $"Status: Could not load local models ({ex.Message}).";
+            }
+        }
+
+        /// <summary>
+        /// Populates the model dropdown with the sorted list of models fetched from the official Ollama online library.
+        /// </summary>
+        private async Task RefreshOnlineLibraryModelsAsync()
+        {
+            try
+            {
+                List<OllamaLibraryModelInfo> libraryModels =
+                    await OllamaModelService.GetSortedLibraryModelsAsync();
+
+                if (libraryModels.Count > 0)
+                {
+                    _recommendedModelsComboBox.BeginUpdate();
+                    try
+                    {
+                        _recommendedModelsComboBox.Items.Clear();
+                        foreach (OllamaLibraryModelInfo model in libraryModels)
+                        {
+                            _recommendedModelsComboBox.Items.Add(model.DisplayText);
+                        }
+                    }
+                    finally
+                    {
+                        _recommendedModelsComboBox.EndUpdate();
+                    }
+
+                    _recommendedModelsComboBox.SelectedIndex = 0;
+                    _statusLabel.Text = $"Status: Ready ({libraryModels.Count} library models loaded, sorted by agentic capability & strength).";
+                }
+                else
+                {
+                    _statusLabel.Text = "Status: Ready.";
+                }
+            }
+            catch
+            {
+                _statusLabel.Text = "Status: Ready (offline model list).";
             }
         }
 
@@ -267,7 +265,10 @@ namespace Ollamas_Unplugged_Personality
         /// </summary>
         private async void DownloadButton_Click(object? sender, EventArgs e)
         {
-            string modelName = _recommendedModelsComboBox.Text.Trim();
+            string rawSelection = _recommendedModelsComboBox.Text.Trim();
+            int bracketIndex = rawSelection.IndexOf('[');
+            string modelName = (bracketIndex > 0 ? rawSelection[..bracketIndex] : rawSelection).Trim();
+
             if (string.IsNullOrWhiteSpace(modelName))
             {
                 MessageBox.Show(

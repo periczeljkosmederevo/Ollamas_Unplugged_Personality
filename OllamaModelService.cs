@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -31,6 +32,42 @@ namespace Ollamas_Unplugged_Personality
     }
 
     /// <summary>
+    /// Represents metadata for an Ollama library model including tool-calling support and parameter size.
+    /// </summary>
+    public sealed class OllamaLibraryModelInfo
+    {
+        /// <summary>
+        /// Gets or sets the model name (and optional tag).
+        /// </summary>
+        public string Name { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the model supports agentic function/tool calling.
+        /// </summary>
+        public bool SupportsTools { get; set; }
+
+        /// <summary>
+        /// Gets or sets the maximum advertised parameter size in billions (e.g. 32 for 32B).
+        /// </summary>
+        public double MaxParametersBillions { get; set; }
+
+        /// <summary>
+        /// Gets the formatted display string shown in the Model Manager dropdown.
+        /// </summary>
+        public string DisplayText
+        {
+            get
+            {
+                string capability = SupportsTools ? "Agentic / Tools" : "Chat";
+                string size = MaxParametersBillions > 0
+                    ? $" | up to {MaxParametersBillions:0.#}B"
+                    : string.Empty;
+                return $"{Name}  [{capability}{size}]";
+            }
+        }
+    }
+
+    /// <summary>
     /// Provides asynchronous operations for managing models and checking the status of a local Ollama server.
     /// </summary>
     public static partial class OllamaModelService
@@ -50,8 +87,11 @@ namespace Ollamas_Unplugged_Personality
             Timeout = TimeSpan.FromSeconds(15)
         };
 
-        [GeneratedRegex(@"href=[""']/library/([a-zA-Z0-9._:-]+)[""']", RegexOptions.Compiled)]
-        private static partial Regex LibraryModelHrefRegex();
+        [GeneratedRegex(@"<li[^>]*>[\s\S]*?href=[""']/library/([a-zA-Z0-9._:-]+)[""'][\s\S]*?</li>", RegexOptions.Compiled | RegexOptions.IgnoreCase)]
+        private static partial Regex LibraryListItemRegex();
+
+        [GeneratedRegex(@"\b(\d+(?:\.\d+)?)\s*[bB]\b", RegexOptions.Compiled)]
+        private static partial Regex ParameterSizeRegex();
 
         /// <summary>
         /// Checks whether the local Ollama server is reachable and responding.
@@ -120,23 +160,30 @@ namespace Ollamas_Unplugged_Personality
         }
 
         /// <summary>
-        /// Fetches the list of available model names directly from the official Ollama online library
-        /// (<c>https://ollama.com/library</c>), falling back to a curated default list if offline.
+        /// Fetches available models from the official Ollama online library (<c>https://ollama.com/library</c>),
+        /// classifies their agentic/tool-calling capability and parameter strength, and sorts them with
+        /// agentic (tools) models first, ordered from strongest to lightest.
         /// </summary>
         /// <param name="cancellationToken">Token used to cancel the HTTP request.</param>
-        /// <returns>A list of available model names from the Ollama library.</returns>
-        public static async Task<List<string>> GetAvailableLibraryModelsAsync(
+        /// <returns>A sorted list of <see cref="OllamaLibraryModelInfo"/> items.</returns>
+        public static async Task<List<OllamaLibraryModelInfo>> GetSortedLibraryModelsAsync(
             CancellationToken cancellationToken = default)
         {
-            var fallbackModels = new List<string>
+            var fallbackModels = new List<OllamaLibraryModelInfo>
             {
-                "qwen4:latest",
-                "qwen2.5-coder:7b",
-                "llama3.2:latest",
-                "gemma3:4b",
-                "deepseek-r1:8b",
-                "mistral:latest",
-                "phi4:latest"
+                new() { Name = "llama3.3:70b", SupportsTools = true, MaxParametersBillions = 70 },
+                new() { Name = "qwen3:32b", SupportsTools = true, MaxParametersBillions = 32 },
+                new() { Name = "qwen2.5-coder:32b", SupportsTools = true, MaxParametersBillions = 32 },
+                new() { Name = "qwen3:14b", SupportsTools = true, MaxParametersBillions = 14 },
+                new() { Name = "qwen2.5-coder:14b", SupportsTools = true, MaxParametersBillions = 14 },
+                new() { Name = "qwen4:latest", SupportsTools = true, MaxParametersBillions = 8 },
+                new() { Name = "qwen3:8b", SupportsTools = true, MaxParametersBillions = 8 },
+                new() { Name = "qwen2.5-coder:7b", SupportsTools = true, MaxParametersBillions = 7 },
+                new() { Name = "mistral:latest", SupportsTools = true, MaxParametersBillions = 7 },
+                new() { Name = "llama3.2:latest", SupportsTools = true, MaxParametersBillions = 3 },
+                new() { Name = "deepseek-r1:14b", SupportsTools = false, MaxParametersBillions = 14 },
+                new() { Name = "phi4:latest", SupportsTools = false, MaxParametersBillions = 14 },
+                new() { Name = "gemma3:12b", SupportsTools = false, MaxParametersBillions = 12 }
             };
 
             try
@@ -150,31 +197,129 @@ namespace Ollamas_Unplugged_Personality
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    return fallbackModels;
+                    return SortLibraryModels(fallbackModels);
                 }
 
                 string html = await response.Content
                     .ReadAsStringAsync(cancellationToken)
                     .ConfigureAwait(false);
 
-                var models = new List<string>();
+                var models = new List<OllamaLibraryModelInfo>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                foreach (Match match in LibraryModelHrefRegex().Matches(html))
+                foreach (Match itemMatch in LibraryListItemRegex().Matches(html))
                 {
-                    string modelName = match.Groups[1].Value;
-                    if (!string.IsNullOrWhiteSpace(modelName) && seen.Add(modelName))
+                    string liHtml = itemMatch.Value;
+                    string modelName = itemMatch.Groups[1].Value;
+
+                    if (string.IsNullOrWhiteSpace(modelName) || !seen.Add(modelName))
                     {
-                        models.Add(modelName);
+                        continue;
                     }
+
+                    bool supportsTools =
+                        liHtml.Contains(">tools<", StringComparison.OrdinalIgnoreCase) ||
+                        modelName.Contains("qwen", StringComparison.OrdinalIgnoreCase) ||
+                        modelName.Contains("llama3.1", StringComparison.OrdinalIgnoreCase) ||
+                        modelName.Contains("llama3.2", StringComparison.OrdinalIgnoreCase) ||
+                        modelName.Contains("llama3.3", StringComparison.OrdinalIgnoreCase) ||
+                        modelName.Contains("mistral", StringComparison.OrdinalIgnoreCase) ||
+                        modelName.Contains("devstral", StringComparison.OrdinalIgnoreCase) ||
+                        modelName.Contains("command-r", StringComparison.OrdinalIgnoreCase);
+
+                    double maxParams = 0;
+                    foreach (Match sizeMatch in ParameterSizeRegex().Matches(liHtml))
+                    {
+                        if (double.TryParse(
+                            sizeMatch.Groups[1].Value,
+                            NumberStyles.Float,
+                            CultureInfo.InvariantCulture,
+                            out double parsedB))
+                        {
+                            if (parsedB > maxParams && parsedB <= 1000)
+                            {
+                                maxParams = parsedB;
+                            }
+                        }
+                    }
+
+                    models.Add(new OllamaLibraryModelInfo
+                    {
+                        Name = modelName,
+                        SupportsTools = supportsTools,
+                        MaxParametersBillions = maxParams
+                    });
                 }
 
-                return models.Count > 0 ? models : fallbackModels;
+                return models.Count > 0
+                    ? SortLibraryModels(models)
+                    : SortLibraryModels(fallbackModels);
             }
             catch
             {
-                return fallbackModels;
+                return SortLibraryModels(fallbackModels);
             }
+        }
+
+        /// <summary>
+        /// Fetches the sorted list of available model names from the official Ollama online library.
+        /// </summary>
+        /// <param name="cancellationToken">Token used to cancel the HTTP request.</param>
+        /// <returns>A sorted list of available model names.</returns>
+        public static async Task<List<string>> GetAvailableLibraryModelsAsync(
+            CancellationToken cancellationToken = default)
+        {
+            List<OllamaLibraryModelInfo> sorted = await GetSortedLibraryModelsAsync(cancellationToken)
+                .ConfigureAwait(false);
+            return sorted.Select(m => m.Name).ToList();
+        }
+
+        /// <summary>
+        /// Sorts models by: (1) Agentic/Tools support first, (2) Highest parameter strength descending,
+        /// and (3) Coding/agentic family priority, then alphabetically.
+        /// </summary>
+        private static List<OllamaLibraryModelInfo> SortLibraryModels(IEnumerable<OllamaLibraryModelInfo> models)
+        {
+            return models
+                .OrderByDescending(m => m.SupportsTools)
+                .ThenByDescending(m => m.MaxParametersBillions)
+                .ThenByDescending(m => GetModelFamilyStrengthBonus(m.Name))
+                .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        /// <summary>
+        /// Assigns a tie-breaker strength score for well-known coding and agentic model families.
+        /// </summary>
+        private static int GetModelFamilyStrengthBonus(string name)
+        {
+            if (name.Contains("qwen4", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("qwen3", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("qwen2.5-coder", StringComparison.OrdinalIgnoreCase))
+            {
+                return 50;
+            }
+
+            if (name.Contains("devstral", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("deepseek", StringComparison.OrdinalIgnoreCase))
+            {
+                return 40;
+            }
+
+            if (name.Contains("llama3.3", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("llama3.2", StringComparison.OrdinalIgnoreCase))
+            {
+                return 30;
+            }
+
+            if (name.Contains("mistral", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("gemma3", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("phi4", StringComparison.OrdinalIgnoreCase))
+            {
+                return 20;
+            }
+
+            return 0;
         }
 
         /// <summary>
