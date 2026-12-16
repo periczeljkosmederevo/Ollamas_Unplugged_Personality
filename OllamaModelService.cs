@@ -1,11 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Net.Http;
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 
 namespace Ollamas_Unplugged_Personality
 {
@@ -255,5 +250,67 @@ namespace Ollamas_Unplugged_Personality
                 ? "http://localhost:11434"
                 : baseUrl.TrimEnd('/');
         }
+
+        [GeneratedRegex(@"href=""/library/([a-zA-Z0-9._-]+)""", RegexOptions.Compiled)]
+        private static partial Regex LibraryModelHrefRegex();
+
+        /// <summary>
+        /// Fetches the list of available model names directly from the official Ollama online library
+        /// (<c>https://ollama.com/library</c>), falling back to a curated default list if offline.
+        /// </summary>
+        /// <param name="cancellationToken">Token used to cancel the HTTP request.</param>
+        /// <returns>A list of available model names from the Ollama library.</returns>
+        public static async Task<List<string>> GetAvailableLibraryModelsAsync(
+            CancellationToken cancellationToken = default)
+        {
+            var fallbackModels = new List<string>
+            {
+                "qwen4:latest",
+                "qwen2.5-coder:7b",
+                "llama3.2:latest",
+                "gemma3:4b",
+                "deepseek-r1:8b",
+                "mistral:latest",
+                "phi4:latest"
+            };
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, "https://ollama.com/library");
+                request.Headers.UserAgent.ParseAdd("OllamasUnpluggedPersonality/1.0");
+
+                using HttpResponseMessage response = await _quickHttpClient
+                    .SendAsync(request, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    return fallbackModels;
+                }
+
+                string html = await response.Content
+                    .ReadAsStringAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                var models = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (Match match in LibraryModelHrefRegex().Matches(html))
+                {
+                    string modelName = match.Groups[1].Value;
+                    if (!string.IsNullOrWhiteSpace(modelName) && seen.Add(modelName))
+                    {
+                        models.Add(modelName);
+                    }
+                }
+
+                return models.Count > 0 ? models : fallbackModels;
+            }
+            catch
+            {
+                return fallbackModels;
+            }
+        }
+
     }
 }

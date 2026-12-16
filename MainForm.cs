@@ -1,7 +1,7 @@
-using System.Diagnostics;
 using Ollamas_Unplugged_Personality.Api;
 using Ollamas_Unplugged_Personality.Model;
 using Ollamas_Unplugged_Personality.Utilities;
+using System.Diagnostics;
 
 namespace Ollamas_Unplugged_Personality
 {

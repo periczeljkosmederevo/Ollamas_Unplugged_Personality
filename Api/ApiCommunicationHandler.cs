@@ -1,10 +1,10 @@
-﻿using System.Net.Http.Headers;
+﻿using Ollamas_Unplugged_Personality.Model;
+using Ollamas_Unplugged_Personality.Utilities;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Ollamas_Unplugged_Personality.Model;
-using Ollamas_Unplugged_Personality.Utilities;
 
 namespace Ollamas_Unplugged_Personality.Api
 {

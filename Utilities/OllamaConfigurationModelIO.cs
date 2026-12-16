@@ -1,5 +1,5 @@
-﻿using System.Text;
-using Ollamas_Unplugged_Personality.Model;
+﻿using Ollamas_Unplugged_Personality.Model;
+using System.Text;
 
 namespace Ollamas_Unplugged_Personality.Utilities
 {
@@ -50,7 +50,7 @@ namespace Ollamas_Unplugged_Personality.Utilities
             {
                 // Display an error message if loading fails
                 DisplayErrorMessage(
-                    $"Error when loading configuration: {ex.Message}", 
+                    $"Error when loading configuration: {ex.Message}",
                     $"Loading Configuration Error!");
             }
 
@@ -98,7 +98,7 @@ namespace Ollamas_Unplugged_Personality.Utilities
             {
                 // Display an error message if saving fails
                 DisplayErrorMessage(
-                    $"Error when saving configuration: {ex.Message}", 
+                    $"Error when saving configuration: {ex.Message}",
                     $"Saving Configuration Error!");
             }
         }
@@ -159,7 +159,7 @@ namespace Ollamas_Unplugged_Personality.Utilities
         /// </returns>
         public static bool HasConfigurations(string directoryPath)
         {
-            return Directory.Exists(directoryPath) 
+            return Directory.Exists(directoryPath)
                 && Directory.GetFiles(directoryPath, "*.configuration").Length != 0;
         }
 

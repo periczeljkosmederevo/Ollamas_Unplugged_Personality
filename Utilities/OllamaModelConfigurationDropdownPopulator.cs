@@ -79,7 +79,7 @@ namespace Ollamas_Unplugged_Personality.Utilities
         private static async Task PopulateOllamaModelDropdownAsync(MainForm form)
         {
             // Retrieve model names by executing a command-line command
-            string output = await Task.Run(() => 
+            string output = await Task.Run(() =>
                 CmdCommandRunner.RunCommand("ollama", "list"));
 
             if (!string.IsNullOrEmpty(output))

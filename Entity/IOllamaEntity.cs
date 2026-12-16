@@ -1,9 +1,6 @@
 ﻿using Ollamas_Unplugged_Personality.Enums;
 using Ollamas_Unplugged_Personality.Model;
 using Ollamas_Unplugged_Personality.Utilities;
-using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace Ollamas_Unplugged_Personality.Entity
 {
