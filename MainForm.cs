@@ -240,12 +240,14 @@ namespace Ollamas_Unplugged_Personality
         }
 
         /// <summary>
-        /// Displays a modal warning dialog informing the user that Ollama is not installed,
-        /// including a clickable link to the official Ollama download page.
+        /// Displays a modal dialog informing the user that Ollama is not installed,
+        /// offering both one-click automatic installation and a manual download link.
         /// </summary>
-        private void ShowOllamaNotInstalledDialog()
+        /// <returns><see langword="true"/> if automatic installation succeeded; otherwise <see langword="false"/>.</returns>
+        private bool ShowOllamaNotInstalledDialog()
         {
             const string downloadUrl = "https://ollama.com/download";
+            bool installedSuccessfully = false;
 
             using var dialog = new Form
             {
@@ -254,7 +256,7 @@ namespace Ollamas_Unplugged_Personality
                 StartPosition = FormStartPosition.CenterParent,
                 MaximizeBox = false,
                 MinimizeBox = false,
-                ClientSize = new Size(470, 175),
+                ClientSize = new Size(490, 210),
                 Font = new Font("Verdana", 9.75F, FontStyle.Regular)
             };
 
@@ -269,9 +271,9 @@ namespace Ollamas_Unplugged_Personality
             var messageLabel = new Label
             {
                 Text = "Ollama was not detected on this system.\n\n" +
-                       "Click the link below to download and install Ollama, then restart this application:",
+                       "You can install Ollama automatically now, or download it manually from the official website:",
                 Location = new Point(66, 18),
-                Size = new Size(384, 68)
+                Size = new Size(404, 68)
             };
 
             var downloadLinkLabel = new LinkLabel
@@ -301,22 +303,110 @@ namespace Ollamas_Unplugged_Personality
                 }
             };
 
-            var okButton = new Button
+            var statusLabel = new Label
             {
-                Text = "OK",
-                DialogResult = DialogResult.OK,
-                Location = new Point(365, 130),
-                Size = new Size(85, 30)
+                Text = string.Empty,
+                Location = new Point(66, 122),
+                Size = new Size(404, 24),
+                ForeColor = SystemColors.ControlDarkDark
+            };
+
+            var installNowButton = new Button
+            {
+                Text = "Install Ollama Now",
+                Location = new Point(195, 160),
+                Size = new Size(175, 32)
+            };
+
+            var closeButton = new Button
+            {
+                Text = "Close",
+                DialogResult = DialogResult.Cancel,
+                Location = new Point(380, 160),
+                Size = new Size(90, 32)
+            };
+
+            installNowButton.Click += async (_, _) =>
+            {
+                installNowButton.Enabled = false;
+                closeButton.Enabled = false;
+                downloadLinkLabel.Enabled = false;
+                statusLabel.Text = "Installing Ollama via official installer... Please wait.";
+
+                try
+                {
+                    installedSuccessfully = await RunDirectOllamaInstallAsync();
+
+                    if (installedSuccessfully && IsOllamaInstalled())
+                    {
+                        statusLabel.Text = "Ollama installed successfully!";
+                        dialog.DialogResult = DialogResult.OK;
+                        dialog.Close();
+                    }
+                    else
+                    {
+                        statusLabel.Text = "Installation did not complete. Try manual download above.";
+                        MessageBox.Show(
+                            dialog,
+                            "Automatic installation could not be verified.\nPlease use the link above to download and install Ollama manually.",
+                            "Installation Incomplete",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    statusLabel.Text = "Installation failed.";
+                    MessageBox.Show(
+                        dialog,
+                        $"Automatic installation failed:\n\n{ex.Message}",
+                        "Installation Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    installNowButton.Enabled = true;
+                    closeButton.Enabled = true;
+                    downloadLinkLabel.Enabled = true;
+                }
             };
 
             dialog.Controls.Add(iconBox);
             dialog.Controls.Add(messageLabel);
             dialog.Controls.Add(downloadLinkLabel);
-            dialog.Controls.Add(okButton);
-            dialog.AcceptButton = okButton;
-            dialog.CancelButton = okButton;
+            dialog.Controls.Add(statusLabel);
+            dialog.Controls.Add(installNowButton);
+            dialog.Controls.Add(closeButton);
+            dialog.AcceptButton = installNowButton;
+            dialog.CancelButton = closeButton;
 
             dialog.ShowDialog(this);
+            return installedSuccessfully;
+        }
+
+        /// <summary>
+        /// Executes the official Ollama PowerShell installer script asynchronously.
+        /// </summary>
+        /// <returns><see langword="true"/> if the installer process exited with code 0; otherwise <see langword="false"/>.</returns>
+        private static async Task<bool> RunDirectOllamaInstallAsync()
+        {
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"irm https://ollama.com/install.ps1 | iex\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+            };
+
+            process.Start();
+            await process.WaitForExitAsync();
+            return process.ExitCode == 0;
         }
 
 
