@@ -67,6 +67,8 @@ namespace Ollamas_Unplugged_Personality.Enums
         [Display(Name = "Mathematics")]
         Mathematics = 31,
         [Display(Name = "Engineering")]
-        Engineering = 32
+        Engineering = 32,
+        [Display(Name = "Coding")]
+        Coding = 33
     }
 }
