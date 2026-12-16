@@ -552,7 +552,7 @@ partial class MainForm
         FactChecingEnabled_RadioButton.TabIndex = 0;
         FactChecingEnabled_RadioButton.Text = "Enabled";
         FactChecingEnabled_RadioButton.UseVisualStyleBackColor = true;
-        FactChecingEnabled_RadioButton.CheckedChanged += FactChecingEnabled_RadioButton_CheckedChanged;
+        FactChecingEnabled_RadioButton.CheckedChanged += FactCheckingEnabled_RadioButton_CheckedChanged;
         // 
         // groupBox8
         // 

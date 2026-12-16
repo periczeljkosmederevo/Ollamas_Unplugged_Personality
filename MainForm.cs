@@ -271,7 +271,7 @@ namespace Ollamas_Unplugged_Personality
         /// </summary>
         /// <param name="sender">The control that raised the event.</param>
         /// <param name="e">Event data associated with the toggle change.</param>
-        private void FactChecingEnabled_RadioButton_CheckedChanged(object sender, EventArgs e)
+        private void FactCheckingEnabled_RadioButton_CheckedChanged(object sender, EventArgs e)
             => OnConfigurationChanged(sender, e);
 
         #endregion
