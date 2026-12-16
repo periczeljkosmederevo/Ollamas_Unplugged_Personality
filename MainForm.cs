@@ -129,14 +129,10 @@ namespace Ollamas_Unplugged_Personality
             {
                 if (!IsOllamaInstalled())
                 {
-                    MessageBox.Show(
-                        "Ollama was not detected on this system.\n\n" +
-                        "Please install Ollama from https://ollama.com/download and restart the application.",
-                        "Ollama Not Installed",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
+                    ShowOllamaNotInstalledDialog();
                     return;
                 }
+
 
                 // Attempt to start 'ollama serve' silently in the background.
                 TryStartOllamaServer();
@@ -242,6 +238,88 @@ namespace Ollamas_Unplugged_Personality
                 // Handled gracefully by the subsequent IsServerRunningAsync polling loop.
             }
         }
+
+        /// <summary>
+        /// Displays a modal warning dialog informing the user that Ollama is not installed,
+        /// including a clickable link to the official Ollama download page.
+        /// </summary>
+        private void ShowOllamaNotInstalledDialog()
+        {
+            const string downloadUrl = "https://ollama.com/download";
+
+            using var dialog = new Form
+            {
+                Text = "Ollama Not Installed",
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                ClientSize = new Size(470, 175),
+                Font = new Font("Verdana", 9.75F, FontStyle.Regular)
+            };
+
+            var iconBox = new PictureBox
+            {
+                Image = SystemIcons.Warning.ToBitmap(),
+                Location = new Point(20, 22),
+                Size = new Size(32, 32),
+                SizeMode = PictureBoxSizeMode.AutoSize
+            };
+
+            var messageLabel = new Label
+            {
+                Text = "Ollama was not detected on this system.\n\n" +
+                       "Click the link below to download and install Ollama, then restart this application:",
+                Location = new Point(66, 18),
+                Size = new Size(384, 68)
+            };
+
+            var downloadLinkLabel = new LinkLabel
+            {
+                Text = downloadUrl,
+                Location = new Point(66, 92),
+                AutoSize = true
+            };
+            downloadLinkLabel.LinkClicked += (_, _) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = downloadUrl,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        this,
+                        $"Unable to open browser automatically:\n{ex.Message}",
+                        "Browser Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            };
+
+            var okButton = new Button
+            {
+                Text = "OK",
+                DialogResult = DialogResult.OK,
+                Location = new Point(365, 130),
+                Size = new Size(85, 30)
+            };
+
+            dialog.Controls.Add(iconBox);
+            dialog.Controls.Add(messageLabel);
+            dialog.Controls.Add(downloadLinkLabel);
+            dialog.Controls.Add(okButton);
+            dialog.AcceptButton = okButton;
+            dialog.CancelButton = okButton;
+
+            dialog.ShowDialog(this);
+        }
+
+
 
         /// <summary>
         /// Handles clicks on the "Get Response" button. If the input box is
