@@ -1,4 +1,5 @@
-﻿using Ollamas_Unplugged_Personality.Services;
+﻿using Ollamas_Unplugged_Personality.Model;
+using Ollamas_Unplugged_Personality.Services;
 using System.Diagnostics;
 
 namespace Ollamas_Unplugged_Personality
