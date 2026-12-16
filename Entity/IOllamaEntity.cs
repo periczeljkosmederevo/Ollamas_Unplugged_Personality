@@ -1,5 +1,6 @@
 ﻿using Ollamas_Unplugged_Personality.Enums;
 using Ollamas_Unplugged_Personality.Model;
+using Ollamas_Unplugged_Personality.Utilities;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,6 +38,10 @@ namespace Ollamas_Unplugged_Personality.Entity
         /// Gets or sets a value indicating whether fact-checking is enabled.
         /// </summary>
         bool FactCheckingEnabled { get; set; }
+
+
+        FileSystemToolService? FileSystemService { get; set; }
+        Action<string>? OnToolStatus { get; set; }
 
         #endregion
 

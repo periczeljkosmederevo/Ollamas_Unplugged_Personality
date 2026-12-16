@@ -75,6 +75,13 @@ partial class MainForm
         OllamaModel_Label = new Label();
         OllamaModel_ComboBox = new ComboBox();
         Configuration_SaveFileDialog = new SaveFileDialog();
+        File_Agent_GroupBox = new GroupBox();
+        Enable_File_Agent_CheckBox = new CheckBox();
+        Allowed_Folder_TextBox = new TextBox();
+        Select_Folder_Button = new Button();
+        Allowed_FolderBrowserDialog = new FolderBrowserDialog();
+        Agent_Status_Label = new Label();
+        File_Agent_GroupBox.SuspendLayout();
         groupBox1.SuspendLayout();
         groupBox2.SuspendLayout();
         groupBox3.SuspendLayout();
@@ -86,6 +93,68 @@ partial class MainForm
         groupBox8.SuspendLayout();
         groupBox7.SuspendLayout();
         SuspendLayout();
+        // 
+        // File_Agent_GroupBox
+        // 
+        File_Agent_GroupBox.Controls.Add(Agent_Status_Label);
+        File_Agent_GroupBox.Controls.Add(Select_Folder_Button);
+        File_Agent_GroupBox.Controls.Add(Allowed_Folder_TextBox);
+        File_Agent_GroupBox.Controls.Add(Enable_File_Agent_CheckBox);
+        File_Agent_GroupBox.Location = new Point(698, 595);
+        File_Agent_GroupBox.Name = "File_Agent_GroupBox";
+        File_Agent_GroupBox.Size = new Size(874, 254);
+        File_Agent_GroupBox.TabIndex = 34;
+        File_Agent_GroupBox.TabStop = false;
+        File_Agent_GroupBox.Text = "File Agent (Workspace)";
+        // 
+        // Enable_File_Agent_CheckBox
+        // 
+        Enable_File_Agent_CheckBox.AutoSize = true;
+        Enable_File_Agent_CheckBox.Location = new Point(31, 32);
+        Enable_File_Agent_CheckBox.Name = "Enable_File_Agent_CheckBox";
+        Enable_File_Agent_CheckBox.Size = new Size(227, 22);
+        Enable_File_Agent_CheckBox.TabIndex = 0;
+        Enable_File_Agent_CheckBox.Text = "Enable File System Access";
+        Enable_File_Agent_CheckBox.UseVisualStyleBackColor = true;
+        Enable_File_Agent_CheckBox.CheckedChanged += Enable_File_Agent_CheckBox_CheckedChanged;
+        // 
+        // Allowed_Folder_TextBox
+        // 
+        Allowed_Folder_TextBox.Enabled = false;
+        Allowed_Folder_TextBox.Location = new Point(31, 66);
+        Allowed_Folder_TextBox.Name = "Allowed_Folder_TextBox";
+        Allowed_Folder_TextBox.PlaceholderText = "Select allowed workspace folder...";
+        Allowed_Folder_TextBox.ReadOnly = true;
+        Allowed_Folder_TextBox.Size = new Size(685, 26);
+        Allowed_Folder_TextBox.TabIndex = 1;
+        // 
+        // Select_Folder_Button
+        // 
+        Select_Folder_Button.Enabled = false;
+        Select_Folder_Button.Location = new Point(724, 65);
+        Select_Folder_Button.Name = "Select_Folder_Button";
+        Select_Folder_Button.Size = new Size(120, 28);
+        Select_Folder_Button.TabIndex = 2;
+        Select_Folder_Button.Text = "Browse...";
+        Select_Folder_Button.UseVisualStyleBackColor = true;
+        Select_Folder_Button.Click += Select_Folder_Button_Click;
+        // 
+        // Allowed_FolderBrowserDialog
+        // 
+        Allowed_FolderBrowserDialog.Description = "Select the root folder that the AI agent is allowed to access";
+        Allowed_FolderBrowserDialog.UseDescriptionForTitle = true;
+        // 
+        // Agent_Status_Label
+        // 
+        Agent_Status_Label.AutoEllipsis = true;
+        Agent_Status_Label.BorderStyle = BorderStyle.Fixed3D;
+        Agent_Status_Label.ForeColor = SystemColors.ControlDarkDark;
+        Agent_Status_Label.Location = new Point(31, 108);
+        Agent_Status_Label.Name = "Agent_Status_Label";
+        Agent_Status_Label.Padding = new Padding(6);
+        Agent_Status_Label.Size = new Size(813, 124);
+        Agent_Status_Label.TabIndex = 3;
+        Agent_Status_Label.Text = "Status: File access disabled.";
         // 
         // Ollama_TextBox
         // 
@@ -554,6 +623,7 @@ partial class MainForm
         // 
         AutoScaleMode = AutoScaleMode.None;
         ClientSize = new Size(1584, 861);
+        Controls.Add(File_Agent_GroupBox);
         Controls.Add(Ollama_Label);
         Controls.Add(Get_Response_Button);
         Controls.Add(Get_Response_TextBox);
@@ -565,6 +635,8 @@ partial class MainForm
         MaximumSize = new Size(1600, 900);
         Name = "MainForm";
         Text = "Ollama Unplugged with Personality";
+        File_Agent_GroupBox.ResumeLayout(false);
+        File_Agent_GroupBox.PerformLayout();
         groupBox1.ResumeLayout(false);
         groupBox1.PerformLayout();
         groupBox2.ResumeLayout(false);
@@ -635,4 +707,10 @@ partial class MainForm
     public ComboBox OllamaModelConfigurations_ComboBox;
     private SaveFileDialog Configuration_SaveFileDialog;
     private Button SaveConfiguration_Button;
+    private GroupBox File_Agent_GroupBox;
+    public CheckBox Enable_File_Agent_CheckBox;
+    public TextBox Allowed_Folder_TextBox;
+    private Button Select_Folder_Button;
+    private FolderBrowserDialog Allowed_FolderBrowserDialog;
+    private Label Agent_Status_Label;
 }

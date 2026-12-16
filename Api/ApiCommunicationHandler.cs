@@ -1,14 +1,13 @@
 ﻿using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Ollamas_Unplugged_Personality.Model;
+using Ollamas_Unplugged_Personality.Utilities;
 
 namespace Ollamas_Unplugged_Personality.Api
 {
-    /// <summary>
-    /// Handles communication with the Ollama API 
-    /// for sending requests and processing responses from both legacy and modern reasoning models.
-    /// </summary>
     public partial class ApiCommunicationHandler : IApiCommunicationHandler
     {
         private readonly string _baseUrl;
@@ -31,28 +30,13 @@ namespace Ollamas_Unplugged_Personality.Api
         [GeneratedRegex(@"<(think|thought)>[\s\S]*$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
         private static partial Regex UnclosedThinkBlockRegex();
 
-        /// <summary>
-        /// Initializes a new instance 
-        /// of the <see cref="ApiCommunicationHandler"/> 
-        /// class with a specified base URL.
-        /// </summary>
-        /// <param name="baseUrl">The base URL for the API.</param>
         public ApiCommunicationHandler(string baseUrl)
         {
             _baseUrl = baseUrl;
         }
 
-        /// <summary>
-        /// Sends a request to the API with the specified prompt and model.
-        /// </summary>
-        /// <param name="prompt">The input prompt for the API request.</param>
-        /// <param name="model">The model to use for the request.</param>
-        /// <returns>A task that represents the asynchronous operation, 
-        /// with the response string as the result.</returns>
         public async Task<string> SendRequestAsync(string prompt, string model)
         {
-            // Explicit stream = false ensures a single complete JSON response,
-            // while ExtractResponse still safely handles NDJSON lines if returned.
             var message = new
             {
                 model,
@@ -98,11 +82,266 @@ namespace Ollamas_Unplugged_Personality.Api
         }
 
         /// <summary>
-        /// Extracts only the final response content from an Ollama JSON response string,
-        /// supporting both /api/generate and /api/chat formats and stripping thinking/reasoning output.
+        /// Sends a chat request with File System tools enabled and executes the agentic tool-calling loop.
         /// </summary>
-        /// <param name="jsonResponse">The JSON response string.</param>
-        /// <returns>The extracted final response text or an error message if parsing fails.</returns>
+        public async Task<string> SendAgentRequestAsync(
+            string systemPrompt,
+            string userPrompt,
+            IEnumerable<ConversationEntry> history,
+            string model,
+            FileSystemToolService fileSystemService,
+            Action<string>? onToolStatus = null,
+            CancellationToken cancellationToken = default)
+        {
+            // Ensure /api/chat endpoint is used (Ollama requires /api/chat for tool calling)
+            string chatUrl = _baseUrl.EndsWith("/api/generate", StringComparison.OrdinalIgnoreCase)
+                ? _baseUrl[..^"/api/generate".Length] + "/api/chat"
+                : _baseUrl;
+
+            var messages = new JsonArray();
+
+            if (!string.IsNullOrWhiteSpace(systemPrompt))
+            {
+                messages.Add(new JsonObject
+                {
+                    ["role"] = "system",
+                    ["content"] = systemPrompt
+                });
+            }
+
+            foreach (var entry in history)
+            {
+                messages.Add(new JsonObject { ["role"] = "user", ["content"] = entry.Input });
+                messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = entry.Response });
+            }
+
+            messages.Add(new JsonObject
+            {
+                ["role"] = "user",
+                ["content"] = userPrompt
+            });
+
+            JsonArray toolsDefinition = BuildFileSystemToolsSchema();
+            const int maxAgentIterations = 15; // Zaštita od beskonačne petlje
+
+            for (int iteration = 0; iteration < maxAgentIterations; iteration++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var payload = new JsonObject
+                {
+                    ["model"] = model,
+                    ["messages"] = JsonNode.Parse(messages.ToJsonString()),
+                    ["tools"] = JsonNode.Parse(toolsDefinition.ToJsonString()),
+                    ["stream"] = false,
+                    ["options"] = new JsonObject
+                    {
+                        ["num_ctx"] = 32768 // Veći kontekst zbog čitanja .cs fajlova
+                    }
+                };
+
+                using var content = new StringContent(
+                    payload.ToJsonString(),
+                    Encoding.UTF8,
+                    "application/json");
+
+                try
+                {
+                    using HttpResponseMessage response = await _httpClient
+                        .PostAsync(chatUrl, content, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    string responseContent = await response.Content
+                        .ReadAsStringAsync(cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        string apiError = TryExtractError(responseContent);
+                        return string.IsNullOrWhiteSpace(apiError)
+                            ? $"Error communicating with the model (HTTP {(int)response.StatusCode}): {response.ReasonPhrase}"
+                            : $"Error communicating with the model: {apiError}";
+                    }
+
+                    using JsonDocument doc = JsonDocument.Parse(responseContent);
+                    JsonElement root = doc.RootElement;
+
+                    if (root.TryGetProperty("error", out var errorElement) &&
+                        errorElement.ValueKind == JsonValueKind.String)
+                    {
+                        return $"Ollama error: {errorElement.GetString()}";
+                    }
+
+                    if (!root.TryGetProperty("message", out var messageElement) ||
+                        messageElement.ValueKind != JsonValueKind.Object)
+                    {
+                        return "Error parsing response: Missing 'message' object.";
+                    }
+
+                    // 1. Proveri da li model traži izvršavanje nekog IO alata (tool_calls)
+                    if (messageElement.TryGetProperty("tool_calls", out var toolCallsElement) &&
+                        toolCallsElement.ValueKind == JsonValueKind.Array &&
+                        toolCallsElement.GetArrayLength() > 0)
+                    {
+                        // Dodaj poruku asistenta (sa njegovim tool_calls zahtevom) u istoriju poruka
+                        messages.Add(JsonNode.Parse(messageElement.GetRawText()));
+
+                        foreach (JsonElement toolCall in toolCallsElement.EnumerateArray())
+                        {
+                            if (!toolCall.TryGetProperty("function", out var functionElement))
+                                continue;
+
+                            string funcName = functionElement.GetProperty("name").GetString() ?? string.Empty;
+                            JsonElement argsElement = functionElement.TryGetProperty("arguments", out var argsProp)
+                                ? argsProp
+                                : default;
+
+                            onToolStatus?.Invoke($"[Agent IO] Izvršavam: {funcName}...");
+
+                            // Izvrši operaciju na lokalnom disku
+                            string toolResult = fileSystemService.ExecuteTool(funcName, argsElement);
+
+                            // Vrati rezultat alata modelu kao "tool" poruku
+                            var toolResponseMsg = new JsonObject
+                            {
+                                ["role"] = "tool",
+                                ["content"] = toolResult
+                            };
+
+                            if (toolCall.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
+                            {
+                                toolResponseMsg["tool_call_id"] = idProp.GetString();
+                            }
+
+                            messages.Add(toolResponseMsg);
+                        }
+
+                        // Nastavi petlju kako bi model pročitao rezultat alata i nastavio rad
+                        continue;
+                    }
+
+                    // 2. Ako nema više tool_calls, model je završio i vraća konačan odgovor
+                    if (messageElement.TryGetProperty("content", out var contentElement) &&
+                        contentElement.ValueKind == JsonValueKind.String)
+                    {
+                        string cleaned = StripThinkingTags(contentElement.GetString() ?? string.Empty);
+                        return !string.IsNullOrWhiteSpace(cleaned) ? cleaned : "No response.";
+                    }
+
+                    return "No response.";
+                }
+                catch (OperationCanceledException)
+                {
+                    return "Error communicating with the model: Request was canceled or timed out.";
+                }
+                catch (HttpRequestException ex)
+                {
+                    return $"Error communicating with the model: {ex.Message}";
+                }
+            }
+
+            return "Error: Agent reached maximum tool execution steps (15) without a final answer.";
+        }
+
+        private static JsonArray BuildFileSystemToolsSchema()
+        {
+            const string schemaJson = """
+            [
+              {
+                "type": "function",
+                "function": {
+                  "name": "list_directory",
+                  "description": "Lists files and subdirectories inside the allowed workspace directory. Use empty string '' for the root folder.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "relative_path": {
+                        "type": "string",
+                        "description": "Relative path from workspace root (e.g. '' or 'Api' or 'Utilities')."
+                      }
+                    },
+                    "required": ["relative_path"]
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "read_file",
+                  "description": "Reads the full text content of a file inside the workspace directory.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "relative_path": {
+                        "type": "string",
+                        "description": "Relative path to the file (e.g. 'MainForm.cs' or 'Api/ApiCommunicationHandler.cs')."
+                      }
+                    },
+                    "required": ["relative_path"]
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "write_file",
+                  "description": "Creates a new file or overwrites an existing file with provided text content.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "relative_path": {
+                        "type": "string",
+                        "description": "Relative path of the file to write."
+                      },
+                      "content": {
+                        "type": "string",
+                        "description": "Complete text content to write into the file."
+                      }
+                    },
+                    "required": ["relative_path", "content"]
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "create_directory",
+                  "description": "Creates a new directory inside the workspace.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "relative_path": {
+                        "type": "string",
+                        "description": "Relative path of the directory to create."
+                      }
+                    },
+                    "required": ["relative_path"]
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "function": {
+                  "name": "delete_file",
+                  "description": "Deletes a file inside the workspace.",
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "relative_path": {
+                        "type": "string",
+                        "description": "Relative path of the file to delete."
+                      }
+                    },
+                    "required": ["relative_path"]
+                  }
+                }
+              }
+            ]
+            """;
+
+            return JsonNode.Parse(schemaJson)!.AsArray();
+        }
+
         private static string ExtractResponse(string jsonResponse)
         {
             if (string.IsNullOrWhiteSpace(jsonResponse))
@@ -131,7 +370,6 @@ namespace Ollamas_Unplugged_Personality.Api
                         using JsonDocument doc = JsonDocument.Parse(trimmedLine);
                         JsonElement root = doc.RootElement;
 
-                        // 1. Check if Ollama returned an explicit error object
                         if (root.TryGetProperty("error", out var errorElement) &&
                             errorElement.ValueKind == JsonValueKind.String)
                         {
@@ -142,8 +380,6 @@ namespace Ollamas_Unplugged_Personality.Api
                             }
                         }
 
-                        // 2. Modern /api/chat format: { "message": { "role": "assistant", "content": "...", "thinking": "..." } }
-                        // Intentionally ignores "thinking" / "reasoning" fields and reads only "content".
                         if (root.TryGetProperty("message", out var messageElement) &&
                             messageElement.ValueKind == JsonValueKind.Object &&
                             messageElement.TryGetProperty("content", out var contentElement) &&
@@ -157,8 +393,6 @@ namespace Ollamas_Unplugged_Personality.Api
                             }
                         }
 
-                        // 3. Standard /api/generate format: { "response": "...", "thinking": "..." }
-                        // Intentionally ignores top-level "thinking" / "reasoning" fields.
                         if (root.TryGetProperty("response", out var responseElement) &&
                             responseElement.ValueKind == JsonValueKind.String)
                         {
@@ -187,10 +421,6 @@ namespace Ollamas_Unplugged_Personality.Api
             }
         }
 
-        /// <summary>
-        /// Removes inline <think>...</think> and <thought>...</thought> blocks
-        /// emitted by reasoning models so only the final answer is returned.
-        /// </summary>
         public static string StripThinkingTags(string text)
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -216,7 +446,6 @@ namespace Ollamas_Unplugged_Personality.Api
             }
             catch
             {
-                // Ignore non-JSON error bodies
             }
 
             return null;

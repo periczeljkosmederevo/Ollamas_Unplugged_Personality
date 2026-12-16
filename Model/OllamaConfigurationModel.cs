@@ -74,5 +74,9 @@
         /// Gets or sets the conversation style setting for the model.
         /// </summary>
         public string ConversationStyle { get; set; } = string.Empty;
+
+        // File Agent Settings
+        public bool EnableFileAgent { get; set; } = false;
+        public string AllowedWorkspaceFolder { get; set; } = string.Empty;
     }
 }

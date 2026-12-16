@@ -1,4 +1,5 @@
 ﻿using Ollamas_Unplugged_Personality.Enums;
+using Ollamas_Unplugged_Personality.Utilities;
 
 namespace Ollamas_Unplugged_Personality.Model
 {
@@ -8,12 +9,6 @@ namespace Ollamas_Unplugged_Personality.Model
     /// </summary>
     public static class OllamaModelConfigurator
     {
-        /// <summary>
-        /// Applies a configuration model to a form, 
-        /// updating form controls to reflect the configuration settings.
-        /// </summary>
-        /// <param name="form">The form to update with the configuration settings.</param>
-        /// <param name="config">The configuration model containing settings to apply.</param>
         public static void ApplyConfigurationToForm(MainForm form, OllamaConfigurationModel config)
         {
             form.OllamaModelName_TextBox.Text = config.Name;
@@ -31,14 +26,16 @@ namespace Ollamas_Unplugged_Personality.Model
             form.DetailLevel_ComboBox.SelectedItem = config.DetailLevel;
             form.PolitenessLevel_ComboBox.SelectedItem = config.PolitenessLevel;
             form.ConversationStyle_ComboBox.SelectedItem = config.ConversationStyle;
+
+            // File Agent controls
+            form.Enable_File_Agent_CheckBox.Checked = config.EnableFileAgent;
+            form.Allowed_Folder_TextBox.Text = config.AllowedWorkspaceFolder ?? string.Empty;
         }
 
-        /// <summary>
-        /// Configures the specified Ollama model with the provided configuration settings.
-        /// </summary>
-        /// <param name="model">The Ollama model to configure.</param>
-        /// <param name="config">The configuration settings to apply.</param>
-        public static void ConfigureModel(OllamaModel model, OllamaConfigurationModel config)
+        public static void ConfigureModel(
+            OllamaModel model,
+            OllamaConfigurationModel config,
+            Func<string, string, bool>? confirmFileAction = null)
         {
             model.Name = config.Name ?? string.Empty;
             model.Model = config.Model ?? string.Empty;
@@ -56,13 +53,22 @@ namespace Ollamas_Unplugged_Personality.Model
             model.DetailLevel = ParseEnumOrDefault(config.DetailLevel, DetailLevel.Moderate);
             model.PolitenessLevel = ParseEnumOrDefault(config.PolitenessLevel, PolitenessLevel.Neutral);
             model.ConversationStyle = ParseEnumOrDefault(config.ConversationStyle, ConversationStyle.Listener);
+
+            // Configure FileSystemToolService when enabled and valid folder is selected
+            if (config.EnableFileAgent &&
+                !string.IsNullOrWhiteSpace(config.AllowedWorkspaceFolder) &&
+                Directory.Exists(config.AllowedWorkspaceFolder))
+            {
+                model.FileSystemService = new FileSystemToolService(
+                    config.AllowedWorkspaceFolder,
+                    confirmFileAction);
+            }
+            else
+            {
+                model.FileSystemService = null;
+            }
         }
 
-        /// <summary>
-        /// Retrieves configuration settings from a form and creates a configuration model.
-        /// </summary>
-        /// <param name="form">The form containing the configuration data.</param>
-        /// <returns>A configuration model populated with settings from the form.</returns>
         public static OllamaConfigurationModel GetConfigurationFromForm(MainForm form)
         {
             return new OllamaConfigurationModel
@@ -80,17 +86,14 @@ namespace Ollamas_Unplugged_Personality.Model
                 CreativityLevel = form.CreativityLevel_ComboBox.SelectedItem?.ToString() ?? string.Empty,
                 DetailLevel = form.DetailLevel_ComboBox.SelectedItem?.ToString() ?? string.Empty,
                 PolitenessLevel = form.PolitenessLevel_ComboBox.SelectedItem?.ToString() ?? string.Empty,
-                ConversationStyle = form.ConversationStyle_ComboBox.SelectedItem?.ToString() ?? string.Empty
+                ConversationStyle = form.ConversationStyle_ComboBox.SelectedItem?.ToString() ?? string.Empty,
+
+                // File Agent settings
+                EnableFileAgent = form.Enable_File_Agent_CheckBox.Checked,
+                AllowedWorkspaceFolder = form.Allowed_Folder_TextBox.Text
             };
         }
 
-        /// <summary>
-        /// Parses a string value into an enum value or returns a default value if parsing fails.
-        /// </summary>
-        /// <typeparam name="T">The enum type.</typeparam>
-        /// <param name="value">The string value to parse.</param>
-        /// <param name="defaultValue">The default value to return if parsing fails.</param>
-        /// <returns>The parsed enum value, or the default value if parsing fails.</returns>
         private static T ParseEnumOrDefault<T>(string value, T defaultValue) where T : struct
         {
             return Enum.TryParse(value, out T result) ? result : defaultValue;

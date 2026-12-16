@@ -1,8 +1,9 @@
-﻿using System.Text;
-using Ollamas_Unplugged_Personality.Api;
+﻿using Ollamas_Unplugged_Personality.Api;
 using Ollamas_Unplugged_Personality.Enums;
 using Ollamas_Unplugged_Personality.Extensions;
 using Ollamas_Unplugged_Personality.Model;
+using Ollamas_Unplugged_Personality.Utilities;
+using System.Text;
 
 namespace Ollamas_Unplugged_Personality.Entity
 {
@@ -111,6 +112,8 @@ namespace Ollamas_Unplugged_Personality.Entity
         public DetailLevel DetailLevel { get; set; } = DetailLevel.Moderate;
         public PolitenessLevel PolitenessLevel { get; set; } = PolitenessLevel.Neutral;
         public ConversationStyle ConversationStyle { get; set; } = ConversationStyle.Listener;
+        public FileSystemToolService? FileSystemService { get; set; }
+        public Action<string>? OnToolStatus { get; set; }
 
         #endregion
 
@@ -133,20 +136,35 @@ namespace Ollamas_Unplugged_Personality.Entity
 
             cancellation.ThrowIfCancellationRequested();
 
-            // Build prompt with context
-            string prompt = BuildPrompt(input);
+            string rawResponse;
 
-            string rawResponse = await _apiHandler
-                .SendRequestAsync(prompt, Model)
-                .ConfigureAwait(false);
+            if (FileSystemService != null)
+            {
+                string systemPrompt = BuildAgentSystemPrompt();
+                rawResponse = await _apiHandler
+                    .SendAgentRequestAsync(
+                        systemPrompt,
+                        input,
+                        GetRecentContext(),
+                        Model,
+                        FileSystemService,
+                        OnToolStatus,
+                        cancellation)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                string prompt = BuildPrompt(input);
+                rawResponse = await _apiHandler
+                    .SendRequestAsync(prompt, Model)
+                    .ConfigureAwait(false);
+            }
 
             cancellation.ThrowIfCancellationRequested();
 
-            // Strip any residual thinking/reasoning tags so only the final answer remains
             string response = ApiCommunicationHandler.StripThinkingTags(rawResponse);
             LastResponse = response;
 
-            // Do not pollute conversation history or sentiment analysis with error/empty messages
             if (!IsErrorOrEmptyResponse(response))
             {
                 ConversationHistory.Add(new ConversationEntry
@@ -156,12 +174,25 @@ namespace Ollamas_Unplugged_Personality.Entity
                     Timestamp = DateTime.UtcNow
                 });
 
-                // Trigger state evolution based on context
                 EvolveBasedOnContext();
                 SummarizeContextIfNecessary();
             }
 
             return response;
+        }
+
+        protected virtual string BuildAgentSystemPrompt()
+        {
+            var sb = new StringBuilder(1024);
+            sb.AppendLine(PersonalProfile);
+            sb.AppendLine("Give response without introducing yourself.");
+            if (FactCheckingEnabled)
+            {
+                sb.AppendLine("Ensure factual accuracy.");
+            }
+            sb.AppendLine("You have access to the user's local workspace directory via file system tools (`list_directory`, `read_file`, `write_file`, `create_directory`, `delete_file`).");
+            sb.AppendLine("When asked to inspect, analyze, or modify project files, ALWAYS use `list_directory` first to discover exact file paths, then `read_file` to read the actual code before responding or making changes.");
+            return sb.ToString();
         }
 
         #endregion
