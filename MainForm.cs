@@ -1,5 +1,6 @@
 using Ollamas_Unplugged_Personality.Api;
 using Ollamas_Unplugged_Personality.Model;
+using Ollamas_Unplugged_Personality.Services;
 using Ollamas_Unplugged_Personality.Utilities;
 using System.Diagnostics;
 
