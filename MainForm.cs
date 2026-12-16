@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Ollamas_Unplugged_Personality.Api;
 using Ollamas_Unplugged_Personality.Model;
 using Ollamas_Unplugged_Personality.Utilities;
@@ -6,9 +7,9 @@ namespace Ollamas_Unplugged_Personality
 {
     /// <summary>
     /// Main application window for the Ollamas Unplugged Personality app.
-    /// Hosts the chat interface, configuration management UI, and security
-    /// confirmation prompts for file-system operations performed by the
-    /// underlying Ollama language model.
+    /// Hosts the chat interface, configuration management UI, model manager
+    /// integration, and security confirmation prompts for file-system
+    /// operations performed by the underlying Ollama language model.
     /// </summary>
     public partial class MainForm : Form
     {
@@ -38,10 +39,16 @@ namespace Ollamas_Unplugged_Personality
         private const string _defaultConfigFileExtension = ".configuration";
 
         /// <summary>
+        /// Base root URL of the local Ollama server used for model management
+        /// and health checks.
+        /// </summary>
+        private const string _ollamaBaseUrl = "http://localhost:11434";
+
+        /// <summary>
         /// Base URL of the local Ollama generate endpoint used by the API
         /// communication handler.
         /// </summary>
-        private const string _apiUrl = "http://localhost:11434/api/generate";
+        private const string _apiUrl = $"{_ollamaBaseUrl}/api/generate";
 
         /// <summary>
         /// Guard flag indicating that asynchronous form initialization has
@@ -65,32 +72,175 @@ namespace Ollamas_Unplugged_Personality
             _ollama = new OllamaModel(new ApiCommunicationHandler(_apiUrl));
             _ollama.OnToolStatus = UpdateAgentStatus;
 
-            // Perform the async setup (reset state, populate dropdowns).
+            // Perform the async setup (reset state, check Ollama environment, populate dropdowns).
             InitializeForm();
         }
 
         /// <summary>
         /// Performs asynchronous startup work: resets conversation state,
-        /// populates the model/persona dropdowns, enumerates saved
-        /// configurations, and flags initialization as complete.
+        /// verifies the local Ollama environment, populates the model/persona
+        /// dropdowns, enumerates saved configurations, and flags initialization
+        /// as complete.
         /// </summary>
         private async void InitializeForm()
         {
-            // Clear any leftover conversation state from a previous run.
-            OllamaConversationResetter.Reset(this);
+            try
+            {
+                // Clear any leftover conversation state from a previous run.
+                OllamaConversationResetter.Reset(this);
 
-            // Await populating the model and persona dropdowns, since this
-            // step may involve file or network work.
-            await OllamaModelConfigurationDropdownPopulator
-                .PopulateDropdowns(this);
+                // Verify Ollama installation/service status and populate model/persona dropdowns.
+                await InitializeOllamaEnvironmentAsync();
 
-            // Synchronously enumerate saved configuration files into the
-            // configurations dropdown.
-            OllamaModelConfigurationDropdownPopulator
-                .PopulateConfigurationsDropdown(this, _configDirectory);
+                // Synchronously enumerate saved configuration files into the
+                // configurations dropdown.
+                OllamaModelConfigurationDropdownPopulator
+                    .PopulateConfigurationsDropdown(this, _configDirectory);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"An unexpected error occurred during startup initialization:\n\n{ex.Message}",
+                    "Startup Error",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+            finally
+            {
+                // From this point on, configuration-changed events are honored.
+                _initializationIsFinished = true;
 
-            // From this point on, configuration-changed events are honored.
-            _initializationIsFinished = true;
+                // Ensure the model receives the initial configuration and security callback.
+                UpdateConfigurationFromForm();
+            }
+        }
+
+        /// <summary>
+        /// Verifies that Ollama is installed and running when the main form starts,
+        /// attempts to launch the local service silently if stopped, populates the
+        /// model dropdowns, and prompts the user to open the Model Manager if no
+        /// local models are installed yet.
+        /// </summary>
+        private async Task InitializeOllamaEnvironmentAsync()
+        {
+            bool isRunning = await OllamaModelService.IsServerRunningAsync(_ollamaBaseUrl);
+
+            if (!isRunning)
+            {
+                if (!IsOllamaInstalled())
+                {
+                    MessageBox.Show(
+                        "Ollama was not detected on this system.\n\n" +
+                        "Please install Ollama from https://ollama.com/download and restart the application.",
+                        "Ollama Not Installed",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // Attempt to start 'ollama serve' silently in the background.
+                TryStartOllamaServer();
+
+                for (int attempt = 0; attempt < 10; attempt++)
+                {
+                    await Task.Delay(500);
+                    if (await OllamaModelService.IsServerRunningAsync(_ollamaBaseUrl))
+                    {
+                        isRunning = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!isRunning)
+            {
+                MessageBox.Show(
+                    $"Ollama is installed, but the local server ({_ollamaBaseUrl}) is not responding.\n\n" +
+                    "Please start Ollama manually and restart or refresh the application.",
+                    "Ollama Server Offline",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            // Populate model and persona dropdowns once the server is confirmed online.
+            await OllamaModelConfigurationDropdownPopulator.PopulateDropdowns(this);
+
+            // If no models exist locally, offer to open the Model Manager immediately.
+            if (OllamaModel_ComboBox.Items.Count == 0)
+            {
+                DialogResult openManager = MessageBox.Show(
+                    "Ollama is running, but no models are currently installed.\n\n" +
+                    "Would you like to open the Model Manager to download a model now?",
+                    "No Models Found",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+
+                if (openManager == DialogResult.Yes)
+                {
+                    await OpenModelManagerAsync();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Checks whether the Ollama executable is available on the system PATH
+        /// or in the default per-user LocalAppData installation directory.
+        /// </summary>
+        /// <returns><see langword="true"/> if Ollama is installed; otherwise <see langword="false"/>.</returns>
+        private static bool IsOllamaInstalled()
+        {
+            try
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string defaultExePath = Path.Combine(localAppData, "Programs", "Ollama", "ollama.exe");
+                if (File.Exists(defaultExePath))
+                {
+                    return true;
+                }
+
+                using var process = new Process
+                {
+                    StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "ollama",
+                        Arguments = "--version",
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    }
+                };
+
+                process.Start();
+                process.WaitForExit(2000);
+                return process.ExitCode == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Attempts to launch the local Ollama server process silently in the background.
+        /// </summary>
+        private static void TryStartOllamaServer()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "ollama",
+                    Arguments = "serve",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+            }
+            catch
+            {
+                // Handled gracefully by the subsequent IsServerRunningAsync polling loop.
+            }
         }
 
         /// <summary>
@@ -109,18 +259,31 @@ namespace Ollamas_Unplugged_Personality
                 // Prevent duplicate concurrent requests while awaiting the model.
                 Get_Response_Button.Enabled = false;
 
-                // Await the generated LLM response for the user's prompt.
-                string response =
-                    await _ollama.GenerateResponse(Get_Response_TextBox.Text);
+                try
+                {
+                    // Await the generated LLM response for the user's prompt.
+                    string response =
+                        await _ollama.GenerateResponse(Get_Response_TextBox.Text);
 
-                // Wrap the response with the model name and a separator.
-                var formatedResponse = $"\n{_ollama.Name}\n{response}\n***\n";
+                    // Wrap the response with the model name and a separator.
+                    var formatedResponse = $"\n{_ollama.Name}\n{response}\n***\n";
 
-                // Append the formatted response to the chat history display.
-                Ollama_TextBox.Text += formatedResponse;
-
-                // Re-enable the button so the user can send another prompt.
-                Get_Response_Button.Enabled = true;
+                    // Append the formatted response to the chat history display.
+                    Ollama_TextBox.Text += formatedResponse;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        $"Failed to generate a response from Ollama:\n\n{ex.Message}",
+                        "Generation Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    // Re-enable the button even if an error occurred.
+                    Get_Response_Button.Enabled = true;
+                }
             }
         }
 
@@ -408,6 +571,75 @@ namespace Ollamas_Unplugged_Personality
                 : $"Status: User denied -> {actionDescription}");
 
             return approved;
+        }
+
+        #endregion
+
+        #region Model Management
+
+        /// <summary>
+        /// Opens the <see cref="OllamaModelManagerForm"/> modal dialog when the
+        /// user clicks the '+' button next to the Ollama model dropdown.
+        /// </summary>
+        /// <param name="sender">The control that raised the event.</param>
+        /// <param name="e">Event data associated with the click.</param>
+        private async void AddModel_Button_Click(object? sender, EventArgs e)
+        {
+            await OpenModelManagerAsync();
+        }
+
+        /// <summary>
+        /// Displays the <see cref="OllamaModelManagerForm"/> modal dialog and
+        /// refreshes the model dropdown list if any models were downloaded or
+        /// deleted during the session.
+        /// </summary>
+        private async Task OpenModelManagerAsync()
+        {
+            using var manager = new OllamaModelManagerForm(_ollamaBaseUrl);
+            manager.ShowDialog(this);
+
+            if (manager.ModelsChanged)
+            {
+                try
+                {
+                    string? previouslySelected = OllamaModel_ComboBox.SelectedItem?.ToString();
+
+                    await OllamaModelConfigurationDropdownPopulator.PopulateDropdowns(this);
+
+                    if (!string.IsNullOrWhiteSpace(manager.LastPulledModelName))
+                    {
+                        int pulledIndex = OllamaModel_ComboBox.FindStringExact(manager.LastPulledModelName);
+                        if (pulledIndex < 0)
+                        {
+                            // Fallback in case Ollama appended ":latest" to the pulled model name.
+                            pulledIndex = OllamaModel_ComboBox.FindStringExact($"{manager.LastPulledModelName}:latest");
+                        }
+
+                        if (pulledIndex >= 0)
+                        {
+                            OllamaModel_ComboBox.SelectedIndex = pulledIndex;
+                            return;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(previouslySelected))
+                    {
+                        int prevIndex = OllamaModel_ComboBox.FindStringExact(previouslySelected);
+                        if (prevIndex >= 0)
+                        {
+                            OllamaModel_ComboBox.SelectedIndex = prevIndex;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        $"Failed to refresh the model list:\n\n{ex.Message}",
+                        "Refresh Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
         }
 
         #endregion

@@ -74,6 +74,7 @@ partial class MainForm
         groupBox7 = new GroupBox();
         OllamaModel_Label = new Label();
         OllamaModel_ComboBox = new ComboBox();
+        AddModel_Button = new Button();
         Configuration_SaveFileDialog = new SaveFileDialog();
         File_Agent_GroupBox = new GroupBox();
         Enable_File_Agent_CheckBox = new CheckBox();
@@ -586,6 +587,7 @@ partial class MainForm
         // 
         // groupBox7
         // 
+        groupBox7.Controls.Add(AddModel_Button);
         groupBox7.Controls.Add(OllamaModel_Label);
         groupBox7.Controls.Add(OllamaModel_ComboBox);
         groupBox7.Location = new Point(279, 26);
@@ -609,9 +611,21 @@ partial class MainForm
         OllamaModel_ComboBox.FormattingEnabled = true;
         OllamaModel_ComboBox.Location = new Point(31, 47);
         OllamaModel_ComboBox.Name = "OllamaModel_ComboBox";
-        OllamaModel_ComboBox.Size = new Size(200, 26);
+        OllamaModel_ComboBox.Size = new Size(164, 26);
         OllamaModel_ComboBox.TabIndex = 33;
         OllamaModel_ComboBox.SelectedIndexChanged += Personality_ComboBoxes_SelectedIndexChanged;
+        // 
+        // AddModel_Button
+        // 
+        AddModel_Button.Font = new Font("Verdana", 11.25F, FontStyle.Bold, GraphicsUnit.Point, 0);
+        AddModel_Button.Location = new Point(201, 46);
+        AddModel_Button.Name = "AddModel_Button";
+        AddModel_Button.Size = new Size(30, 28);
+        AddModel_Button.TabIndex = 35;
+        AddModel_Button.Text = "+";
+        AddModel_Button.UseVisualStyleBackColor = true;
+        AddModel_Button.Click += AddModel_Button_Click;
+
         // 
         // Configuration_SaveFileDialog
         // 
@@ -696,6 +710,7 @@ partial class MainForm
     public ComboBox ResponseLength_ComboBox;
     public ComboBox Tone_ComboBox;
     public ComboBox OllamaModel_ComboBox;
+    private Button AddModel_Button;
     public TextBox OllamaModelName_TextBox;
     public RadioButton FactChecingDisabled_RadioButton;
     public RadioButton FactChecingEnabled_RadioButton;
