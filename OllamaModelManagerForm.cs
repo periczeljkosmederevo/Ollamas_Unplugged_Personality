@@ -166,8 +166,56 @@ namespace Ollamas_Unplugged_Personality
             AcceptButton = _downloadButton;
             CancelButton = _closeButton;
 
-            Load += async (_, _) => await RefreshInstalledModelsAsync();
+            Load += async (_, _) =>
+            {
+                await RefreshInstalledModelsAsync();
+                await RefreshOnlineLibraryModelsAsync();
+            };
         }
+
+        /// <summary>
+        /// Populates the model dropdown with the full list of models fetched from the official Ollama online library.
+        /// </summary>
+        private async Task RefreshOnlineLibraryModelsAsync()
+        {
+            try
+            {
+                string currentText = _recommendedModelsComboBox.Text;
+                List<string> libraryModels = await OllamaModelService.GetAvailableLibraryModelsAsync();
+
+                if (libraryModels.Count > 0)
+                {
+                    _recommendedModelsComboBox.BeginUpdate();
+                    try
+                    {
+                        _recommendedModelsComboBox.Items.Clear();
+                        foreach (string model in libraryModels)
+                        {
+                            _recommendedModelsComboBox.Items.Add(model);
+                        }
+                    }
+                    finally
+                    {
+                        _recommendedModelsComboBox.EndUpdate();
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(currentText) &&
+                        _recommendedModelsComboBox.Items.Contains(currentText))
+                    {
+                        _recommendedModelsComboBox.SelectedItem = currentText;
+                    }
+                    else
+                    {
+                        _recommendedModelsComboBox.SelectedIndex = 0;
+                    }
+                }
+            }
+            catch
+            {
+                // Keep the initial recommended list if online refresh fails.
+            }
+        }
+
 
         /// <summary>
         /// Refreshes the list of currently installed local models from the Ollama server.
